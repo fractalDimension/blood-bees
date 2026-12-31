@@ -9,7 +9,7 @@ A small 3D town where the bees want blood instead of nectar. They hunt the towns
 - Drag to turn, right-drag or WASD to move, Q and E for down and up, scroll to zoom.
 - Click any bee to follow it. The buttons jump to the town, the hive or the current top bee.
 - Set the speed from paused to 64×. At 64× a round takes about 2 seconds.
-- Read the hive's fitness per round at the top right, and the top bee and its genes along the bottom.
+- Read the hive's fitness per round at the top right, and the top bee and its genes along the bottom. **Minimize** shrinks the bottom panel to a slim bar.
 
 ## How it works
 

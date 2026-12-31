@@ -146,12 +146,26 @@ function start() {
     gl.setSize(innerWidth, innerHeight, false)
     camera.aspect = innerWidth / innerHeight
     // The bottom panel covers part of the view, so centre the scene in what is left.
-    const hidden = innerWidth < 760 ? 200 : 170
+    const hidden = $('top').classList.contains('folded') ? 40 : innerWidth < 760 ? 200 : 170
     camera.setViewOffset(innerWidth, innerHeight, 0, hidden / 2, innerWidth, innerHeight)
     camera.updateProjectionMatrix()
   }
   addEventListener('resize', resize)
-  resize()
+  function fold(on) {
+    $('top').classList.toggle('folded', on)
+    document.body.classList.toggle('folded', on)
+    $('fold').textContent = on ? 'Show genes' : 'Minimize'
+    $('fold').setAttribute('aria-expanded', !on)
+    resize()
+  }
+  $('fold').onclick = () => {
+    const on = !$('top').classList.contains('folded')
+    fold(on)
+    try { localStorage.setItem('folded', on ? '1' : '') } catch { /* The choice just isn't remembered. */ }
+  }
+  let folded = false
+  try { folded = localStorage.getItem('folded') === '1' } catch { /* Storage is blocked: start open. */ }
+  fold(folded)
 
   function refresh() {
     sim.scores(scores)

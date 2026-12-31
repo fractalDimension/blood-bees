@@ -48,6 +48,17 @@ dd { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 #traits.pick div:not(.hit) { opacity: .35; }
 #genehint { grid-column: 2; font-size: 14px; color: var(--soft); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+#fold { position: absolute; right: 0; bottom: calc(100% + 8px); min-height: 44px; background: var(--bg); }
+#fold:hover { background: #5b1e2a; }
+#top.folded { height: 52px; padding: 0 118px 0 14px; display: flex; align-items: center; }
+#top.folded #portrait, #top.folded #genome, #top.folded #traits, #top.folded #genehint { display: none; }
+#top.folded #who { flex: 1; display: block; }
+#top.folded #who > div { padding: 0; display: flex; gap: 14px; align-items: baseline; }
+#top.folded h2, #top.folded #topstats { white-space: nowrap; }
+#top.folded #topstats { overflow: hidden; text-overflow: ellipsis; }
+#top.folded #fold { right: 4px; bottom: 4px; background: #5b1e2a; }
+body.folded #controls { bottom: 76px; }
+
 #controls { left: 12px; right: 12px; bottom: 230px; margin: auto; width: fit-content; max-width: calc(100vw - 24px); display: flex; gap: 8px; align-items: center; padding: 8px 10px 8px 14px; }
 #controls label { white-space: nowrap; font-weight: 600; }
 output { display: inline-block; min-width: 54px; color: var(--honey); font-variant-numeric: tabular-nums; }
@@ -58,6 +69,9 @@ output { display: inline-block; min-width: 54px; color: var(--honey); font-varia
   #top { grid-template-columns: 150px minmax(0, 1fr); }
   #traits { display: none; }
   #topstats { font-size: 13px; }
+  /* Leaves room for the Minimize button. */
+  #controls { margin: 0; }
+  #speed { width: 150px; }
   #genome button { font-size: 13px; }
 }
 @media (max-width: 760px) {
@@ -77,6 +91,9 @@ output { display: inline-block; min-width: 54px; color: var(--honey); font-varia
   #genome { grid-template-columns: repeat(10, minmax(0, 1fr)); }
   #genome svg { height: calc(100% - 62px); }
   #genehint { grid-column: 1; grid-row: 3; font-size: 13px; white-space: normal; }
+  #fold { bottom: calc(100% + 116px); }
+  #top.folded #topstats { display: none; }
+  body.folded #controls { bottom: 68px; }
   #controls { bottom: 282px; left: 8px; right: 8px; max-width: calc(100vw - 16px); width: auto; flex-wrap: wrap; padding: 6px 10px; }
   #controls label { flex: 0 0 auto; }
   #speed { flex: 1 1 120px; width: auto; }

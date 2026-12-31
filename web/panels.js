@@ -123,6 +123,7 @@ export class TopBee {
   drawGenes() {
     if (!this.genes) return
     const svg = $('genome').firstChild, w = svg.clientWidth, h = svg.clientHeight, cell = w / 10, mid = h / 2
+    if (!w || !h) return
     const amp = (x) => mid - 5 - (Math.cos((x / cell) * Math.PI * 2) * 0.5 + 0.5) * mid * 0.32
     let s = ''
     for (let g = 0; g < 10; g++) {
@@ -139,7 +140,7 @@ export class TopBee {
   }
 
   render(time) {
-    if (!this.genes) return
+    if (!this.genes || !this.gl.domElement.clientHeight) return
     const a = this.calm ? 0.9 : time * 0.5
     this.cam.position.set(Math.sin(a) * 3.3, 1.15, Math.cos(a) * 3.3)
     this.cam.lookAt(0, 0.02, -0.18)
