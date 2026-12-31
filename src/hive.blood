@@ -1,4 +1,8 @@
-/// One hive of bees living through rounds: forage, dance, make honey, breed.
+/// Four rival hives living through rounds: forage, dance, make honey, breed.
+///
+/// Each hive has its own gene pool. Inside a hive the fittest bees breed. Between hives, those
+/// that bring home more blood per bee raise more of the next generation, and a hive that shrinks
+/// too far dies out and is taken over by a swarm from the best one.
 namespace bees
 
 pub const DT: f32 = 0.033333335
@@ -7,7 +11,7 @@ pub const ROUND_SECONDS: f32 = 120.0
 pub const DECK_Y: f32 = 7.0
 const NOBODY: u64 = 1_000_000
 
-/// Fitness: mostly the bee's own delivered blood, then the whole hive's average, then credit
+/// Fitness: mostly the bee's own delivered blood, then its hive's average, then credit
 /// for blood brought home by bees that followed its dance. That credit is capped at twice the
 /// bee's own blood, so a lucky dancer cannot win without harvesting.
 pub const OWN_SHARE: f32 = 0.7
@@ -30,7 +34,21 @@ pub fn State.code(s: State) -> f32 {
 }
 
 @derive(Copy)
+pub struct Hive {
+    pub x: f32
+    pub z: f32
+    pub size: u64
+    /// Blood waiting to be turned into honey.
+    pub raw: f32
+    pub honey: f32
+    pub blood: f32
+}
+
+@derive(Copy)
 pub struct Bee {
+    pub hive: u64
+    /// Place within the hive, from 0.
+    slot: u64
     pub genome: Genome
     pub traits: Traits
     pub x: f32
@@ -63,8 +81,10 @@ pub struct Bee {
     guide: u64
 }
 
-pub fn Bee.hatch(genome: Genome) -> Bee {
+pub fn Bee.hatch(genome: Genome, hive: u64, slot: u64) -> Bee {
     Bee {
+        hive
+        slot
         genome
         traits: genome.traits()
         x: 0.0, y: DECK_Y, z: 0.0, heading: 0.0
@@ -92,30 +112,32 @@ priv fn bee_sight(b: Bee) -> f32 { 4.5 + 12.0 * b.traits.sight }
 /// Seconds of flight on a full stomach. Fast flight burns more.
 priv fn bee_range(b: Bee) -> f32 { (24.0 + 50.0 * b.traits.stamina) / (0.6 + b.traits.speed) }
 
+/// One finished round. The lists have an entry for each hive.
 @derive(Copy)
 pub struct Round {
     pub blood: f32
-    pub mean: f32
     pub best: f32
-    pub fitness: f32
+    pub mean: [f32; 4]
+    pub fitness: [f32; 4]
+    pub size: [u64; 4]
+    /// The hive whose swarm took this one over at the end of the round, or its own number.
+    pub heir: [u64; 4]
     pub genes: Genome
 }
 
 @derive(Copy)
-pub struct Champion { pub round: u32, pub index: u64, pub genome: Genome, pub delivered: f32, pub guided: f32, pub trips: u32, pub fitness: f32 }
+pub struct Champion { pub round: u32, pub index: u64, pub hive: u64, pub genome: Genome, pub delivered: f32, pub guided: f32, pub trips: u32, pub fitness: f32 }
 
 pub struct World {
+    /// Grouped by hive: all of the first hive's bees, then all of the second's.
     pub bees: Vec<Bee>
+    pub hives: [Hive; 4]
     pub people: Vec<Person>
     pub town: Town
-    pub crowds: [u64; 3]
+    pub crowds: [u64; 11]
     pub time: f32
     pub tick: u64
     pub round: u32
-    /// Blood waiting to be turned into honey.
-    pub raw: f32
-    pub honey: f32
-    pub blood: f32
     pub history: Vec<Round>
     pub champion: Option<Champion>
     rng: std.rand.Rng
@@ -126,17 +148,22 @@ pub fn World.new(seed: u64, bees: u64, people: u64) -> World {
     let town = Town.build(mut rng)
     let genomes: Vec<Genome> = []
     for _ in 0..bees { genomes.push(Genome.wild(mut rng)) }
+    let hives: [Hive; 4] = [Hive { x: 0.0, z: 0.0, size: 0, raw: 0.0, honey: 0.0, blood: 0.0 }; 4]
+    for h in 0..HIVES {
+        let c = place_at(PARKS[h])
+        hives[h].x = c.0
+        hives[h].z = c.1
+        hives[h].size = bees * (h + 1) / HIVES - bees * h / HIVES
+    }
     let w = World {
         bees: []
+        hives
         people: []
         town: move town
-        crowds: [0, 1, 2]
+        crowds: [0; 11]
         time: 0.0
         tick: 0
         round: 0
-        raw: 0.0
-        honey: 0.0
-        blood: 0.0
         history: []
         champion: .None
         rng
@@ -145,49 +172,48 @@ pub fn World.new(seed: u64, bees: u64, people: u64) -> World {
     w
 }
 
-/// Starts a round: every bee at the hive, and crowds in new yards.
+/// Starts a round: every bee at its own hive, and crowds in new yards.
 priv fn World.open(mut w: World, genomes: Vec<Genome>, people: u64) {
     w.round += 1
     w.time = 0.0
-    w.blood = 0.0
-    w.raw = 0.0
-    let yards: [u64; 8] = [0, 1, 2, 3, 4, 5, 6, 7]
-    for i in 0..CROWDS {
-        let j = i + w.rng.below(PLACES - i)
-        let t = yards[i]
-        yards[i] = yards[j]
-        yards[j] = t
-        w.crowds[i] = yards[i]
-    }
+    w.crowds = gather(mut w.rng)
     w.people.clear()
     for i in 0..people {
-        let place = if i % 8 != 7 { w.crowds[i % 3] } else { w.rng.below(PLACES) }
+        let place = if i % 5 != 4 { w.crowds[i % CROWDS] } else { any_yard(mut w.rng) }
         w.people.push(Person.arrive(place, mut w.rng))
     }
     w.bees.clear()
-    let n = genomes.len()
-    for i in 0..n {
-        let b = Bee.hatch(genomes[i])
-        settle(mut b, i, n)
-        // Some leave to scout at once. The rest wait on the deck for a dance.
-        b.timer = if w.rng.unit_f32() < 0.2 { w.rng.range_f32(0.5, 4.0) } else { w.rng.range_f32(12.0, 35.0) }
-        w.bees.push(b)
+    for h in 0..HIVES {
+        w.hives[h].blood = 0.0
+        w.hives[h].raw = 0.0
+        for k in 0..w.hives[h].size {
+            let b = Bee.hatch(genomes[w.bees.len()], h, k)
+            settle(mut b, w.hives[h])
+            // Some leave to scout at once. The rest wait on the deck for a dance.
+            b.timer = if w.rng.unit_f32() < 0.2 { w.rng.range_f32(0.5, 4.0) } else { w.rng.range_f32(12.0, 35.0) }
+            w.bees.push(b)
+        }
     }
 }
 
 /// Puts a bee in its own waiting spot on the deck, in rings around the dance floor.
-priv fn settle(mut b: Bee, i: u64, n: u64) {
-    let k = i.to_f32()
-    let r = 2.6 + 4.2 * std.f32.sqrt((k + 0.5) / n.to_f32())
-    b.x = std.f32.cos(k * 2.3999631) * r
-    b.z = std.f32.sin(k * 2.3999631) * r
+priv fn settle(mut b: Bee, home: Hive) {
+    let k = b.slot.to_f32()
+    let r = 2.6 + 4.2 * std.f32.sqrt((k + 0.5) / home.size.to_f32())
+    let x = std.f32.cos(k * 2.3999631) * r
+    let z = std.f32.sin(k * 2.3999631) * r
+    b.x = home.x + x
+    b.z = home.z + z
     b.y = DECK_Y
-    b.heading = std.f32.atan2(-b.x, -b.z)
+    b.heading = std.f32.atan2(-x, -z)
 }
+
+/// Average blood brought home per bee.
+pub fn Hive.mean(h: Hive) -> f32 { h.blood / h.size.to_f32() }
 
 pub fn World.fitness(w: World, i: u64) -> f32 {
     let b = w.bees[i]
-    OWN_SHARE * b.delivered + HIVE_SHARE * (w.blood / w.bees.len().to_f32()) + DANCE_CREDIT * std.f32.min(b.guided, 2.0 * b.delivered)
+    OWN_SHARE * b.delivered + HIVE_SHARE * w.hives[b.hive].mean() + DANCE_CREDIT * std.f32.min(b.guided, 2.0 * b.delivered)
 }
 
 /// The bee with the highest fitness right now.
@@ -213,57 +239,117 @@ pub fn World.step(mut w: World) {
         w.bees[i] = b
     }
     // Workers turn blood into honey a little at a time.
-    let made = w.raw * 0.08 * DT
-    w.raw -= made
-    w.honey += made
+    for h in 0..HIVES {
+        let made = w.hives[h].raw * 0.08 * DT
+        w.hives[h].raw -= made
+        w.hives[h].honey += made
+    }
     if w.time >= ROUND_SECONDS { w.close() }
 }
 
-/// Ends a round: records it, then breeds the next generation from the fittest.
+/// Ends a round: records it, shares out the next generation between the hives, and breeds it.
 priv fn World.close(mut w: World) {
     let n = w.bees.len()
-    let nf = n.to_f32()
     let top = w.leader()
-    let genes = Genome { g: [0.0; 10] }
+    let r = Round { blood: 0.0, best: 0.0, mean: [0.0; 4], fitness: [0.0; 4], size: [0; 4], heir: [0, 1, 2, 3], genes: Genome { g: [0.0; 10] } }
     let fit: Vec<f32> = []
-    let total: f32 = 0.0
-    let best: f32 = 0.0
     for i in 0..n {
         let b = w.bees[i]
         let f = w.fitness(i)
         fit.push(f)
-        total += f
-        best = std.f32.max(best, b.delivered)
-        for g in 0..GENES { genes.g[g] += b.genome.g[g] / nf }
+        r.fitness[b.hive] += f / w.hives[b.hive].size.to_f32()
+        r.best = std.f32.max(r.best, b.delivered)
+        for g in 0..GENES { r.genes.g[g] += b.genome.g[g] / n.to_f32() }
     }
-    w.history.push(Round { blood: w.blood, mean: w.blood / nf, best, fitness: total / nf, genes })
     let c = w.bees[top]
     w.champion = .Some(Champion {
-        round: w.round, index: top, genome: c.genome, delivered: c.delivered
+        round: w.round, index: top, hive: c.hive, genome: c.genome, delivered: c.delivered
         guided: c.guided, trips: c.trips, fitness: fit[top]
     })
-    w.honey += w.raw
-    // The best 2% carry over unchanged. Everyone else is bred from tournament winners.
-    let order: Vec<u64> = []
-    for i in 0..n { order.push(i) }
-    order.sort_by { a, b => if fit[a] > fit[b] { Ordering.Less } else { if fit[a] < fit[b] { Ordering.Greater } else { Ordering.Equal } } }
+    let first: [u64; 4] = [0; 4]
+    let start: u64 = 0
+    for h in 0..HIVES {
+        r.blood += w.hives[h].blood
+        r.mean[h] = w.hives[h].mean()
+        r.size[h] = w.hives[h].size
+        w.hives[h].honey += w.hives[h].raw
+        first[h] = start
+        start += r.size[h]
+    }
+    let plan = share_out(r.size, r.mean, n)
+    r.heir = plan.1
+    w.history.push(r)
+
     let next: Vec<Genome> = []
-    let elite = n / 50
-    for i in 0..elite { next.push(w.bees[order[i]].genome) }
-    while next.len() < n {
-        let a = pick(fit, mut w.rng)
-        let b = pick(fit, mut w.rng)
-        next.push(Genome.breed(w.bees[a].genome, w.bees[b].genome, mut w.rng))
+    for h in 0..HIVES {
+        let from = r.heir[h]
+        let size = plan.0[h]
+        // The best 2% of a hive carry over unchanged. Everyone else is bred from its winners.
+        if from == h {
+            let order: Vec<u64> = []
+            for i in first[h]..first[h] + r.size[h] { order.push(i) }
+            order.sort_by { a, b => if fit[a] > fit[b] { Ordering.Less } else { if fit[a] < fit[b] { Ordering.Greater } else { Ordering.Equal } } }
+            for i in 0..size / 50 { next.push(w.bees[order[i]].genome) }
+        }
+        let made = if from == h { size / 50 } else { 0 }
+        for _ in made..size {
+            let a = pick(fit, first[from], r.size[from], mut w.rng)
+            let b = pick(fit, first[from], r.size[from], mut w.rng)
+            next.push(Genome.breed(w.bees[a].genome, w.bees[b].genome, mut w.rng))
+        }
+        w.hives[h].size = size
     }
     let people = w.people.len()
     w.open(next, people)
 }
 
-/// The fittest of four bees drawn at random.
-priv fn pick(fit: Vec<f32>, mut rng: std.rand.Rng) -> u64 {
-    let best = rng.below(fit.len())
+/// How many bees each hive raises next, out of `n`, and whose young they are.
+///
+/// A hive's size is multiplied by how its blood per bee compares with the town's average, so
+/// what counts is skill, not numbers, and leads build up over the rounds. A hive that falls under a tenth of all bees dies out, and a
+/// swarm from the best hive moves in.
+pub fn share_out(size: [u64; 4], mean: [f32; 4], n: u64) -> ([u64; 4], [u64; 4]) {
+    let sum: f32 = 0.0
+    let best: u64 = 0
+    for h in 0..HIVES {
+        sum += size[h].to_f32() * (mean[h] + 0.01)
+        if mean[h] > mean[best] { best = h }
+    }
+    let out: [u64; 4] = [0; 4]
+    let heir: [u64; 4] = [0, 1, 2, 3]
+    let total: u64 = 0
+    for h in 0..HIVES {
+        out[h] = (n.to_f32() * size[h].to_f32() * (mean[h] + 0.01) / sum).to_u64()
+        if out[h] < n / 10 && h != best {
+            out[h] = n * 3 / 20
+            heir[h] = best
+        }
+        out[h] = std.num.min(out[h], n / 2)
+        total += out[h]
+    }
+    // Rounding, swarms and the cap leave a few bees over or short.
+    while total > n {
+        let big: u64 = 0
+        for h in 1..HIVES { if out[h] > out[big] { big = h } }
+        out[big] -= 1
+        total -= 1
+    }
+    let h: u64 = best
+    while total < n {
+        if out[h] < n / 2 {
+            out[h] += 1
+            total += 1
+        }
+        h = (h + 1) % HIVES
+    }
+    (out, heir)
+}
+
+/// The fittest of four bees drawn at random from one hive.
+priv fn pick(fit: Vec<f32>, first: u64, size: u64, mut rng: std.rand.Rng) -> u64 {
+    let best = first + rng.below(size)
     for _ in 0..3 {
-        let i = rng.below(fit.len())
+        let i = first + rng.below(size)
         if fit[i] > fit[best] { best = i }
     }
     best
@@ -303,10 +389,14 @@ priv fn World.wait(mut w: World, mut b: Bee) {
     b.state = .Search
 }
 
-/// Picks somewhere in town to look, with no reason to think anyone is there.
+/// How far from home a bee with nothing to go on will look, along each axis.
+const ROAM: f32 = 95.0
+
+/// Picks somewhere in reach to look, with no reason to think anyone is there.
 priv fn World.wander(mut w: World, mut b: Bee) {
-    b.tx = w.rng.range_f32(-78.0, 78.0)
-    b.tz = w.rng.range_f32(-78.0, 78.0)
+    let home = w.hives[b.hive]
+    b.tx = std.f32.clamp(home.x + w.rng.range_f32(-ROAM, ROAM), 5.0 - HALF, HALF - 5.0)
+    b.tz = std.f32.clamp(home.z + w.rng.range_f32(-ROAM, ROAM), 5.0 - HALF, HALF - 5.0)
     b.lead = false
     b.guide = NOBODY
 }
@@ -325,8 +415,8 @@ priv fn World.fly(mut w: World, mut b: Bee, tx: f32, ty: f32, tz: f32, slow: f32
     b.heading = wrap(b.heading + std.f32.clamp(wrap(want - b.heading), -turn, turn))
     let tired: f32 = if b.energy <= 0.0 { 0.35 } else { 1.0 }
     let v = b.speed() * slow * tired * (1.0 - 0.25 * b.load / b.capacity())
-    b.x = std.f32.clamp(b.x + std.f32.sin(b.heading) * v * DT, -98.0, 98.0)
-    b.z = std.f32.clamp(b.z + std.f32.cos(b.heading) * v * DT, -98.0, 98.0)
+    b.x = std.f32.clamp(b.x + std.f32.sin(b.heading) * v * DT, 2.0 - HALF, HALF - 2.0)
+    b.z = std.f32.clamp(b.z + std.f32.cos(b.heading) * v * DT, 2.0 - HALF, HALF - 2.0)
     // Rise over any roof just ahead.
     let ahead = std.f32.max(w.town.roof_at(b.x + std.f32.sin(b.heading) * 6.0, b.z + std.f32.cos(b.heading) * 6.0), w.town.roof_at(b.x, b.z))
     let y = std.f32.max(ty, if ahead > 0.0 { ahead + 1.0 } else { 0.0 })
@@ -334,15 +424,17 @@ priv fn World.fly(mut w: World, mut b: Bee, tx: f32, ty: f32, tz: f32, slow: f32
     b.energy = std.f32.max(0.0, b.energy - DT / bee_range(b))
 }
 
+priv fn reach(x: f32, z: f32) -> f32 { std.f32.sqrt(x * x + z * z) }
+
 /// Whether the bee has only just enough strength left to get home.
-priv fn spent(b: Bee) -> bool {
-    let d = std.f32.sqrt(b.x * b.x + b.z * b.z)
+priv fn spent(b: Bee, home: Hive) -> bool {
+    let d = reach(b.x - home.x, b.z - home.z)
     b.energy * bee_range(b) < d / b.speed() * 1.35 + 2.0
 }
 
 priv fn World.search(mut w: World, mut b: Bee, i: u64) {
     w.fly(mut b, b.tx, 4.0 + (i % 5).to_f32() * 0.7, b.tz, 1.0)
-    if spent(b) {
+    if spent(b, w.hives[b.hive]) {
         b.state = .Home
         return
     }
@@ -380,8 +472,8 @@ priv fn World.approach(mut w: World, mut b: Bee) {
     let dx = p.x - b.x
     let dz = p.z - b.z
     let d = std.f32.sqrt(dx * dx + dz * dz)
-    if p.faint > 0.0 || p.bees >= 6 || spent(b) || d > 30.0 {
-        b.state = if b.load > 0.5 || spent(b) { State.Home } else { State.Search }
+    if p.faint > 0.0 || p.bees >= 6 || spent(b, w.hives[b.hive]) || d > 30.0 {
+        b.state = if b.load > 0.5 || spent(b, w.hives[b.hive]) { State.Home } else { State.Search }
         return
     }
     w.fly(mut b, p.x, 1.4, p.z, std.f32.clamp(d / 5.0, 0.3, 1.0))
@@ -424,12 +516,13 @@ priv fn World.feed(mut w: World, mut b: Bee) {
 }
 
 pub fn World.home(mut w: World, mut b: Bee, i: u64) {
-    w.fly(mut b, 0.0, DECK_Y + 1.0, 0.0, 1.0)
-    if b.x * b.x + b.z * b.z > 25.0 { return }
+    let home = w.hives[b.hive]
+    w.fly(mut b, home.x, DECK_Y + 1.0, home.z, 1.0)
+    if reach(b.x - home.x, b.z - home.z) > 5.0 { return }
     b.trips += 1
     b.delivered += b.load
-    w.blood += b.load
-    w.raw += b.load
+    w.hives[b.hive].blood += b.load
+    w.hives[b.hive].raw += b.load
     if b.guide != NOBODY && b.guide != i { w.bees[b.guide].guided += b.load }
     b.guide = NOBODY
     b.lead = false
@@ -441,21 +534,21 @@ pub fn World.home(mut w: World, mut b: Bee, i: u64) {
         b.timer = 2.5
         b.dances += 1
         let r = 0.7 + (i % 5).to_f32() * 0.4
-        b.x = std.f32.cos(a) * r
-        b.z = std.f32.sin(a) * r
+        b.x = home.x + std.f32.cos(a) * r
+        b.z = home.z + std.f32.sin(a) * r
         b.y = DECK_Y
         // The dance points at the blood. How true it points is the dancer's skill.
         let err = (1.0 - b.traits.dancing) * 0.95
-        b.shown = wrap(std.f32.atan2(b.found_x, b.found_z) + w.rng.normal_f32() * err)
+        b.shown = wrap(std.f32.atan2(b.found_x - home.x, b.found_z - home.z) + w.rng.normal_f32() * err)
         b.heading = b.shown
     } else {
         b.found = false
-        w.rest(mut b, i, w.rng.range_f32(4.0, 10.0))
+        w.rest(mut b, w.rng.range_f32(4.0, 10.0))
     }
 }
 
-priv fn World.rest(mut w: World, mut b: Bee, i: u64, seconds: f32) {
-    settle(mut b, i, w.bees.len())
+priv fn World.rest(mut w: World, mut b: Bee, seconds: f32) {
+    settle(mut b, w.hives[b.hive])
     b.state = .Hive
     b.timer = seconds
 }
@@ -464,20 +557,21 @@ pub fn World.dance(mut w: World, mut b: Bee, i: u64) {
     b.energy = std.f32.min(1.0, b.energy + 0.35 * DT)
     b.timer -= DT
     if b.timer > 0.0 { return }
-    // Bees on the deck right now, with no plan of their own, fly where the dance pointed.
-    let d = std.f32.sqrt(b.found_x * b.found_x + b.found_z * b.found_z)
+    // Hive mates on the deck right now, with no plan of their own, fly where the dance pointed.
+    let home = w.hives[b.hive]
+    let d = reach(b.found_x - home.x, b.found_z - home.z)
     for k in 0..w.bees.len() {
         let o = w.bees[k]
-        if o.state != .Hive || o.found || o.lead || k == i { continue }
+        if o.hive != b.hive || o.state != .Hive || o.found || o.lead || k == i { continue }
         if w.rng.unit_f32() > 0.75 { continue }
         o.lead = true
         o.guide = i
-        o.tx = std.f32.clamp(std.f32.sin(b.shown) * d, -95.0, 95.0)
-        o.tz = std.f32.clamp(std.f32.cos(b.shown) * d, -95.0, 95.0)
+        o.tx = std.f32.clamp(home.x + std.f32.sin(b.shown) * d, 5.0 - HALF, HALF - 5.0)
+        o.tz = std.f32.clamp(home.z + std.f32.cos(b.shown) * d, 5.0 - HALF, HALF - 5.0)
         o.timer = w.rng.range_f32(0.1, 1.2)
         w.bees[k] = o
     }
-    w.rest(mut b, i, 0.3)
+    w.rest(mut b, 0.3)
 }
 
 pub fn wrap(a: f32) -> f32 { std.f32.rem_euclid(a + std.f32.PI, std.f32.TAU) - std.f32.PI }

@@ -1,10 +1,11 @@
 // Draws bees whose bodies are built from their genes. One instanced mesh per body part.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { HIVE, FEED, DANCE, STUNNED } from './sim.js'
+import { HIVE, FEED, DANCE, STUNNED, HIVES } from './sim.js'
 
 const HONEY = new THREE.Color('#f0a51c'), BLOOD = new THREE.Color('#c20d2a'), INK = new THREE.Color('#1d0a0e')
 const EYE_DIM = new THREE.Color('#5c1220'), EYE_HOT = new THREE.Color('#ff2d3f'), LAMP = new THREE.Color('#5ff2ff')
+const TEAM = HIVES.map((h) => new THREE.Color(h.color).multiplyScalar(0.8))
 const c = new THREE.Color(), c2 = new THREE.Color()
 const root = new THREE.Matrix4(), local = new THREE.Matrix4(), out = new THREE.Matrix4()
 const pos = new THREE.Vector3(), scl = new THREE.Vector3(), quat = new THREE.Quaternion(), eul = new THREE.Euler()
@@ -58,6 +59,7 @@ export class Fleet {
     this.count = count
     this.scale = 1
     const ball = new THREE.SphereGeometry(1, 10 * detail, 8 * detail)
+    const bead = new THREE.SphereGeometry(1, 7 * detail, 5 * detail)
     const mat = (o) => new THREE.MeshStandardMaterial({ roughness: 0.6, ...o })
     const part = (geo, material, per = 1, shadow = false) => {
       const m = new THREE.InstancedMesh(geo, material, count * per)
@@ -67,42 +69,45 @@ export class Fleet {
       scene.add(m)
       return m
     }
-    this.thorax = part(ball, mat({ color: '#3a1712' }), 1, true)
+    this.thorax = part(ball, mat({}), 1, true)
     this.fur = part(furGeometry(), mat({ color: '#f3d9a4', roughness: 1 }))
     this.belly = part(ball, mat({ roughness: 0.35 }), 1, true)
-    this.bands = part(new THREE.TorusGeometry(1, 0.16, 6, 14 * detail), mat({}), 3)
+    this.bands = part(new THREE.TorusGeometry(1, 0.16, 4, 11 * detail), mat({}), 3)
     this.sting = part(new THREE.ConeGeometry(0.055, 1, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.5), mat({ color: '#2a0710', roughness: 0.25 }))
-    this.head = part(ball, mat({ color: '#2a1110' }))
-    this.eyes = part(ball, new THREE.MeshBasicMaterial(), 2)
+    this.head = part(bead, mat({ color: '#2a1110' }))
+    this.eyes = part(bead, new THREE.MeshBasicMaterial(), 2)
     this.antennae = part(antennaGeometry(), mat({ color: '#1d0a0e' }))
     this.legs = part(legGeometry(), mat({ color: '#1d0a0e' }))
     this.wings = part(wingGeometry(), new THREE.MeshStandardMaterial({ color: '#fff3ea', transparent: true, opacity: 0.62, side: THREE.DoubleSide, roughness: 0.2, depthWrite: false }), 2)
-    this.glow = part(ball, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false }))
+    this.glow = part(bead, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false }))
     this.parts = [this.thorax, this.fur, this.belly, this.bands, this.sting, this.head, this.eyes, this.antennae, this.legs, this.wings, this.glow]
+    for (const p of [this.thorax, this.belly, this.bands, this.eyes, this.glow]) p.setColorAt(0, c)
     this.body = Array.from({ length: count }, () => null)
   }
 
   // Works out the fixed measurements of bee `i` from its 10 genes.
-  setGenes(i, g) {
+  setGenes(i, g, hive) {
     const chest = 0.15 + 0.12 * g[1], belly = 0.13 + 0.19 * g[2], long = belly * 1.45 + 0.08
     this.body[i] = {
       chest, belly, long, wing: 0.38 + 0.85 * g[0], sting: 0.08 + 0.62 * g[3], feel: 0.45 + 1.45 * g[4],
       eye: 0.045 + 0.105 * g[5], glow: g[6], stripe: g[7], fur: chest * (1 + 0.95 * g[8]), leg: 0.45 + 1.0 * g[9],
+      eyeColor: EYE_DIM.clone().lerp(EYE_HOT, g[5]), lamp: HONEY.clone().lerp(LAMP, 0.35 + 0.65 * g[6]), team: TEAM[hive],
     }
-    this.eyes.setColorAt(i * 2, c.lerpColors(EYE_DIM, EYE_HOT, g[5]))
-    this.eyes.setColorAt(i * 2 + 1, c)
-    this.eyes.instanceColor.needsUpdate = true
-    this.glow.setColorAt(i, c.lerpColors(HONEY, LAMP, 0.35 + 0.65 * g[6]))
-    this.glow.instanceColor.needsUpdate = true
   }
 
-  put(mesh, k, x, y, z, sx, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) {
+  // Each frame starts empty, and only the bees in view are added.
+  begin() { for (const p of this.parts) p.count = 0 }
+
+  put(mesh, color, x, y, z, sx, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) {
     quat.setFromEuler(eul.set(rx, ry, rz))
     local.compose(pos.set(x, y, z), quat, scl.set(sx, sy, sz))
+    const k = mesh.count++
     mesh.setMatrixAt(k, out.multiplyMatrices(root, local))
+    if (color) mesh.setColorAt(k, color)
   }
 
-  place(i, x, y, z, heading, state, load, time) {
+  // `far` leaves out the parts too small to see from a distance.
+  place(i, x, y, z, heading, state, load, time, far = false) {
     const b = this.body[i]
     let pitch = 0, roll = 0, yaw = heading
     if (state === DANCE) {
@@ -120,33 +125,33 @@ export class Fleet {
     root.compose(pos.set(x, y, z), quat, scl.setScalar(this.scale))
 
     const belly = b.belly * (1 + 0.32 * load), long = b.long * (1 + 0.18 * load), tail = -b.chest * 0.75 - long * 0.9
-    this.put(this.thorax, i, 0, 0, 0, b.chest, b.chest, b.chest * 1.15)
-    this.put(this.fur, i, 0, 0.01, 0, b.fur, b.fur, b.fur * 1.05)
-    this.put(this.belly, i, 0, -0.03, tail, belly, belly * 0.95, long)
-    this.belly.setColorAt(i, c.lerpColors(HONEY, BLOOD, Math.min(1, load * 1.3)))
+    this.put(this.thorax, b.team, 0, 0, 0, b.chest, b.chest, b.chest * 1.15)
+    this.put(this.belly, c.lerpColors(HONEY, BLOOD, Math.min(1, load * 1.3)), 0, -0.03, tail, belly, belly * 0.95, long)
+    const still = state === HIVE || state === STUNNED
+    const flap = still ? 0.12 : Math.sin(time * 55 + i * 2.1) * 0.75 + 0.25, sweep = still ? 0.95 : 0.25
+    this.put(this.wings, null, 0.05, b.chest * 0.75, -0.02, b.wing, 1, b.wing, 0, sweep, flap)
+    this.put(this.wings, null, -0.05, b.chest * 0.75, -0.02, -b.wing, 1, b.wing, 0, -sweep, -flap)
+    if (far) return
+    this.put(this.fur, null, 0, 0.01, 0, b.fur, b.fur, b.fur * 1.05)
     c2.lerpColors(c, INK, 0.1 + 0.9 * b.stripe)
     for (let k = 0; k < 3; k++) {
       const at = [0.48, 0, -0.48][k], r = Math.sqrt(1 - at * at) * 0.93
-      this.put(this.bands, i * 3 + k, 0, -0.03, tail + at * long, belly * r, belly * r * 0.95, long * (0.35 + 0.65 * b.stripe))
-      this.bands.setColorAt(i * 3 + k, c2)
+      this.put(this.bands, c2, 0, -0.03, tail + at * long, belly * r, belly * r * 0.95, long * (0.35 + 0.65 * b.stripe))
     }
-    this.put(this.sting, i, 0, -0.03, tail - long * 0.92, 0.8 + b.sting, 0.8 + b.sting, b.sting)
+    this.put(this.sting, null, 0, -0.03, tail - long * 0.92, 0.8 + b.sting, 0.8 + b.sting, b.sting)
     const front = b.chest * 1.05 + 0.08
-    this.put(this.head, i, 0, 0.01, front, 0.12, 0.12, 0.1)
-    this.put(this.eyes, i * 2, -0.075, 0.045, front + 0.04, b.eye, b.eye * 1.2, b.eye)
-    this.put(this.eyes, i * 2 + 1, 0.075, 0.045, front + 0.04, b.eye, b.eye * 1.2, b.eye)
-    this.put(this.antennae, i, 0, 0.03, front, 0.8 + b.feel * 0.2, b.feel, b.feel)
-    this.put(this.legs, i, 0, 0, 0, b.leg)
-    const still = state === HIVE || state === STUNNED
-    const flap = still ? 0.12 : Math.sin(time * 55 + i * 2.1) * 0.75 + 0.25, sweep = still ? 0.95 : 0.25
-    this.put(this.wings, i * 2, 0.05, b.chest * 0.75, -0.02, b.wing, 1, b.wing, 0, sweep, flap)
-    this.put(this.wings, i * 2 + 1, -0.05, b.chest * 0.75, -0.02, -b.wing, 1, b.wing, 0, -sweep, -flap)
-    this.put(this.glow, i, 0, -0.03, tail - long * 0.55, (belly * 0.75 + 0.05) * (0.3 + 1.25 * b.glow))
+    this.put(this.head, null, 0, 0.01, front, 0.12, 0.12, 0.1)
+    this.put(this.eyes, b.eyeColor, -0.075, 0.045, front + 0.04, b.eye, b.eye * 1.2, b.eye)
+    this.put(this.eyes, b.eyeColor, 0.075, 0.045, front + 0.04, b.eye, b.eye * 1.2, b.eye)
+    this.put(this.antennae, null, 0, 0.03, front, 0.8 + b.feel * 0.2, b.feel, b.feel)
+    this.put(this.legs, null, 0, 0, 0, b.leg)
+    this.put(this.glow, b.lamp, 0, -0.03, tail - long * 0.55, (belly * 0.75 + 0.05) * (0.3 + 1.25 * b.glow))
   }
 
   commit() {
-    for (const p of this.parts) p.instanceMatrix.needsUpdate = true
-    this.belly.instanceColor.needsUpdate = true
-    this.bands.instanceColor.needsUpdate = true
+    for (const p of this.parts) {
+      p.instanceMatrix.needsUpdate = true
+      if (p.instanceColor) p.instanceColor.needsUpdate = true
+    }
   }
 }

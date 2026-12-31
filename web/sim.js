@@ -14,6 +14,13 @@ export const GENES = [
   { name: 'Legs', look: 'leg length' },
 ]
 export const TRAITS = ['Speed', 'Agility', 'Navigation', 'Sight', 'Dancing', 'Capacity', 'Harvest', 'Evasion', 'Stamina']
+// Each hive is named after the tree it hangs from.
+export const HIVES = [
+  { name: 'Oak', color: '#17a673' },
+  { name: 'Elm', color: '#c9850f' },
+  { name: 'Ash', color: '#6d8df7' },
+  { name: 'Yew', color: '#d65db1' },
+]
 export const STATES = ['Waiting in the hive', 'Searching', 'Closing in', 'Drinking', 'Flying home', 'Dancing', 'Swatted']
 export const [HIVE, SEARCH, APPROACH, FEED, HOME, DANCE, STUNNED] = [0, 1, 2, 3, 4, 5, 6]
 export const BEE = 8, SCORE = 5, PERSON = 7, HOUSE = 6, DT = 1 / 30
@@ -42,19 +49,21 @@ export class Sim {
   readPeople(into) { return this.read('bb_people', this.people * PERSON, into) }
   scores(into) { return this.read('bb_scores', this.bees * SCORE, into) }
   genes(into) { return this.read('bb_genes', this.bees * 10, into) }
-  houses() { return this.read('bb_houses', 32 * HOUSE) }
-  hive() {
-    const [round, time, length, blood, raw, honey, leader, ...crowds] = this.read('bb_hive', 10)
-    return { round, time, length, blood, raw, honey, leader, crowds }
+  houses() { return this.read('bb_houses', 180 * HOUSE) }
+  now() {
+    const [round, time, length, leader, ...crowds] = this.read('bb_now', 15)
+    const h = this.read('bb_hives', 20)
+    const hives = HIVES.map((_, i) => { const [x, z, size, blood, honey] = h.subarray(i * 5); return { x, z, size, blood, honey } })
+    return { round, time, length, leader, crowds, hives }
   }
   round(i) {
     this.x.bb_round(this.h, i, this.buf, this.size)
-    const [blood, mean, best, fitness, ...genes] = new Float32Array(this.x.memory.buffer, this.buf, 14)
-    return { blood, mean, best, fitness, genes }
+    const [blood, best, ...r] = new Float32Array(this.x.memory.buffer, this.buf, 18)
+    return { blood, best, hives: HIVES.map((_, k) => { const [mean, fitness, size, heir] = r.slice(k * 4); return { mean, fitness, size, heir } }) }
   }
   champion() {
-    const [round, index, delivered, guided, trips, fitness, ...genes] = this.read('bb_champion', 16)
-    return round ? { round, index, delivered, guided, trips, fitness, genes } : null
+    const [round, index, delivered, guided, trips, fitness, hive, ...genes] = this.read('bb_champion', 17)
+    return round ? { round, index, delivered, guided, trips, fitness, hive, genes } : null
   }
   weights() {
     this.x.bb_weights(this.buf, this.size)

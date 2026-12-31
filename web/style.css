@@ -14,20 +14,26 @@ button:hover { background: #7a2837; }
 button[aria-pressed=true] { background: var(--blood); color: #2a0c14; }
 :focus-visible { outline: 3px solid var(--honey); outline-offset: 2px; }
 
-#hive { top: 12px; left: 12px; width: 232px; }
+#hive { top: 12px; left: 12px; width: 290px; }
 #round { margin-top: 4px; display: flex; justify-content: space-between; color: var(--soft); font-variant-numeric: tabular-nums; }
 #clock { height: 6px; margin: 6px 0 10px; border-radius: 3px; background: var(--line); overflow: hidden; }
 #clock i { display: block; height: 100%; width: 100%; background: var(--honey); transform-origin: left; }
-#hive dl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-dt { font-size: 13px; color: var(--soft); }
-dd { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#cols, #hives button { display: grid; grid-template-columns: 1fr 44px 66px 50px; align-items: center; text-align: right; }
+#cols { font-size: 13px; color: var(--soft); }
+#cols span:first-child { text-align: left; }
+#hives { margin: 2px -8px -6px; }
+#hives button { width: 100%; min-height: 30px; padding: 0 8px; background: none; font-weight: 400; font-size: 15px; position: relative; }
+#hives button:hover { background: #ffffff14; }
+#hives i { position: absolute; left: 8px; width: 12px; height: 12px; border-radius: 3px; }
+#hives span { text-align: left; padding-left: 20px; font-weight: 600; }
+#hives b { font-variant-numeric: tabular-nums; }
 
-#graph { top: 12px; right: 12px; width: min(380px, calc(100vw - 268px)); }
-#graph h2 { display: flex; justify-content: space-between; }
+#graph { top: 12px; right: 12px; width: min(380px, calc(100vw - 326px)); }
 #graph svg { display: block; width: 100%; height: 118px; margin-top: 6px; touch-action: pan-y; }
 #graph text { fill: var(--soft); font: 13px Cabin, sans-serif; font-variant-numeric: tabular-nums; }
 #graphnote { font-size: 13px; color: var(--soft); min-height: 18px; }
 
+#news { position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 1; width: max-content; max-width: min(420px, calc(100vw - 24px)); padding: 10px 14px; border-radius: 10px; background: var(--ink); color: #2a0c14; font-weight: 600; }
 #watch { top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 14px; align-items: center; }
 #watch span { display: block; color: var(--soft); min-width: 190px; font-variant-numeric: tabular-nums; }
 
@@ -66,6 +72,11 @@ output { display: inline-block; min-width: 32px; color: var(--honey); font-varia
 #speed { width: 190px; height: 36px; accent-color: var(--honey); cursor: pointer; }
 #fail { position: fixed; inset: 40% 20px auto; margin: auto; max-width: 460px; padding: 18px; border-radius: 10px; background: #2a0c14; }
 
+@media (max-width: 1200px) {
+  #genome button { font-size: 13px; }
+  #watch { top: 210px; }
+  #news { top: 286px; }
+}
 @media (max-width: 1000px) {
   #top { grid-template-columns: 150px minmax(0, 1fr); }
   #traits { display: none; }
@@ -77,12 +88,14 @@ output { display: inline-block; min-width: 32px; color: var(--honey); font-varia
 }
 @media (max-width: 760px) {
   h1 { font-size: 26px; }
-  #hive { width: 150px; padding: 8px 10px; top: 8px; left: 8px; }
-  #hive dl { grid-template-columns: 1fr; gap: 2px; }
-  dd { font-size: 17px; }
-  #graph { top: 8px; right: 8px; width: calc(100vw - 174px); padding: 8px 10px; }
+  #hive { width: 178px; padding: 8px 10px; top: 8px; left: 8px; }
+  .honey { display: none; }
+  #cols, #hives button { grid-template-columns: 1fr 36px 58px; }
+  #cols span:nth-child(3) { white-space: nowrap; }
+  #graph { top: 8px; right: 8px; width: calc(100vw - 202px); padding: 8px 10px; }
   #graph svg { height: 90px; }
-  #watch { top: 190px; width: calc(100vw - 16px); justify-content: space-between; }
+  #news { top: 268px; }
+  #watch { top: 206px; width: calc(100vw - 16px); justify-content: space-between; }
   #top { left: 8px; right: 8px; bottom: 8px; height: 268px; padding: 8px 10px; grid-template: 72px 1fr 36px / minmax(0, 1fr); row-gap: 6px; }
   #who { grid-row: 1; flex-direction: row; gap: 10px; }
   #portrait { flex: 0 0 104px; width: 104px; height: 72px; }

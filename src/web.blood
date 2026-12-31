@@ -72,21 +72,33 @@ namespace bees
     })
 }
 
-/// Round, seconds in, round length, blood this round, raw blood, honey, leader, 3 crowd yards.
-@export("bb_hive") pub fn bb_hive(h: u64, mut out: [f32]) {
+/// Round, seconds in, round length, leader, 11 crowd yards.
+@export("bb_now") pub fn bb_now(h: u64, mut out: [f32]) {
     std.hot.with_box<World, ()>(h, { w: World =>
         out[0] = w.round.to_f32()
         out[1] = w.time
         out[2] = ROUND_SECONDS
-        out[3] = w.blood
-        out[4] = w.raw
-        out[5] = w.honey
-        out[6] = w.leader().to_f32()
-        for i in 0..CROWDS { out[7 + i] = w.crowds[i].to_f32() }
+        out[3] = w.leader().to_f32()
+        for i in 0..CROWDS { out[4 + i] = w.crowds[i].to_f32() }
     })
 }
 
-/// Finished round `i`: total blood, average per bee, best bee, average fitness, 10 average genes.
+/// 5 numbers for each of the 4 hives: x, z, bees, blood this round, honey.
+@export("bb_hives") pub fn bb_hives(h: u64, mut out: [f32]) {
+    std.hot.with_box<World, ()>(h, { w: World =>
+        for i in 0..HIVES {
+            let a = w.hives[i]
+            out[i * 5] = a.x
+            out[i * 5 + 1] = a.z
+            out[i * 5 + 2] = a.size.to_f32()
+            out[i * 5 + 3] = a.blood
+            out[i * 5 + 4] = a.honey
+        }
+    })
+}
+
+/// Finished round `i`: total blood, best bee, then for each hive its blood per bee, average
+/// fitness, bees, and the hive that took it over afterwards (itself if none did).
 /// Returns how many rounds are finished, and leaves `out` alone if `i` is not one of them.
 @export("bb_round") pub fn bb_round(h: u64, i: u32, mut out: [f32]) -> u32 {
     std.hot.with_box<World, u32>(h, { w: World =>
@@ -94,16 +106,20 @@ namespace bees
         if k < w.history.len() {
             let r = w.history[k]
             out[0] = r.blood
-            out[1] = r.mean
-            out[2] = r.best
-            out[3] = r.fitness
-            for g in 0..GENES { out[4 + g] = r.genes.g[g] }
+            out[1] = r.best
+            for a in 0..HIVES {
+                out[2 + a * 4] = r.mean[a]
+                out[3 + a * 4] = r.fitness[a]
+                out[4 + a * 4] = r.size[a].to_f32()
+                out[5 + a * 4] = r.heir[a].to_f32()
+            }
+            for g in 0..GENES { out[18 + g] = r.genes.g[g] }
         }
         w.history.len().to_u32()
     })
 }
 
-/// Last round's champion: round (0 if none yet), number, blood, guided, trips, fitness, 10 genes.
+/// Last round's champion: round (0 if none yet), number, blood, guided, trips, fitness, hive, 10 genes.
 @export("bb_champion") pub fn bb_champion(h: u64, mut out: [f32]) {
     std.hot.with_box<World, ()>(h, { w: World =>
         out[0] = 0.0
@@ -114,7 +130,8 @@ namespace bees
             out[3] = c.guided
             out[4] = c.trips.to_f32()
             out[5] = c.fitness
-            for g in 0..GENES { out[6 + g] = c.genome.g[g] }
+            out[6] = c.hive.to_f32()
+            for g in 0..GENES { out[7 + g] = c.genome.g[g] }
         }
     })
 }

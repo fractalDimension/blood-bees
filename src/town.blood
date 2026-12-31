@@ -1,16 +1,22 @@
-/// The town: a 3 by 3 grid of blocks with the hive in the middle one, and the people in it.
+/// The town: a 7 by 7 grid of blocks, four of them parks with a hive, and the people in it.
 ///
-/// Roads run at plus and minus 27 and 81 metres on both axes. Each outer block has a house in
-/// every corner and an open yard in the middle where people gather.
+/// Roads run between the blocks. Every other block has a house in each corner and an open yard
+/// in the middle where people gather. The eight blocks around each hive are its home ground, and
+/// the middle row and column lie between hives.
 namespace bees
 
 pub const PITCH: f32 = 54.0
-pub const PLACES: u64 = 8
-/// Yards where a crowd gathers each round. They move every round.
-pub const CROWDS: u64 = 3
-const CELLS: u64 = 100
+pub const GRID: u64 = 7
+pub const BLOCKS: u64 = 49
+pub const HIVES: u64 = 4
+/// The parks, one hive in each.
+pub const PARKS: [u64; 4] = [8, 12, 36, 40]
+/// Yards where a crowd gathers each round: two on each hive's home ground, three in between.
+pub const CROWDS: u64 = 11
+const CELLS: u64 = 200
 const CELL: f32 = 2.0
-const HALF: f32 = 100.0
+/// Distance from the middle of town to its edge.
+pub const HALF: f32 = 200.0
 
 /// How much blood a person holds, in millilitres a bee can reach.
 pub const BLOOD_FULL: f32 = 60.0
@@ -25,16 +31,52 @@ pub struct Town {
     pub roofs: Vec<f32>
 }
 
-/// The middle of yard `i`. The list skips the centre block, which is the hive's.
+/// The middle of block `i`.
 pub fn place_at(i: u64) -> (f32, f32) {
-    let n: u64 = if i >= 4 { i + 1 } else { i }
-    (((n % 3).to_f32() - 1.0) * PITCH, ((n / 3).to_f32() - 1.0) * PITCH)
+    (((i % GRID).to_f32() - 3.0) * PITCH, ((i / GRID).to_f32() - 3.0) * PITCH)
+}
+
+pub fn is_park(i: u64) -> bool {
+    for p in PARKS { if p == i { return true } }
+    false
+}
+
+/// Any block but a park.
+pub fn any_yard(mut rng: std.rand.Rng) -> u64 {
+    let i = rng.below(BLOCKS)
+    while is_park(i) { i = rng.below(BLOCKS) }
+    i
+}
+
+/// Picks this round's crowds. Every hive gets one yard next door and one across a corner, so
+/// luck favours none of them. Three more gather on the ground between hives.
+pub fn gather(mut rng: std.rand.Rng) -> [u64; 11] {
+    let out: [u64; 11] = [0; 11]
+    for h in 0..HIVES {
+        let side: [u64; 4] = [PARKS[h] - 1, PARKS[h] + 1, PARKS[h] - 7, PARKS[h] + 7]
+        let corner: [u64; 4] = [PARKS[h] - 8, PARKS[h] - 6, PARKS[h] + 6, PARKS[h] + 8]
+        out[h * 2] = side[rng.below(4)]
+        out[h * 2 + 1] = corner[rng.below(4)]
+    }
+    let n = HIVES * 2
+    while n < CROWDS {
+        let k = rng.below(GRID)
+        let i = if rng.unit_f32() < 0.5 { k * GRID + 3 } else { 3 * GRID + k }
+        let taken = false
+        for j in 0..n { if out[j] == i { taken = true } }
+        if !taken {
+            out[n] = i
+            n += 1
+        }
+    }
+    out
 }
 
 pub fn Town.build(mut rng: std.rand.Rng) -> Town {
     let houses: Vec<House> = []
     let roofs: Vec<f32> = Vec.filled(CELLS * CELLS, 0.0)
-    for p in 0..PLACES {
+    for p in 0..BLOCKS {
+        if is_park(p) { continue }
         let c = place_at(p)
         for q in 0..4 {
             let sx: f32 = if q % 2 == 0 { -1.0 } else { 1.0 }
@@ -55,8 +97,10 @@ pub fn Town.build(mut rng: std.rand.Rng) -> Town {
 }
 
 priv fn stamp(mut roofs: Vec<f32>, h: House) {
-    for cz in 0..CELLS {
-        for cx in 0..CELLS {
+    let left = ((h.x - 9.0 + HALF) / CELL).to_u64()
+    let top = ((h.z - 9.0 + HALF) / CELL).to_u64()
+    for cz in top..top + 10 {
+        for cx in left..left + 10 {
             let x = (cx.to_f32() + 0.5) * CELL - HALF
             let z = (cz.to_f32() + 0.5) * CELL - HALF
             if (x - h.x).abs() < h.hw + 1.5 && (z - h.z).abs() < h.hd + 1.5 {
@@ -145,7 +189,7 @@ priv fn Person.plan(mut p: Person, to: u64, mut rng: std.rand.Rng) {
     p.walking = true
 }
 
-pub fn Person.step(mut p: Person, crowds: [u64; 3], dt: f32, mut rng: std.rand.Rng) {
+pub fn Person.step(mut p: Person, crowds: [u64; 11], dt: f32, mut rng: std.rand.Rng) {
     p.blood = std.f32.min(BLOOD_FULL, p.blood + BLOOD_REGROW * dt)
     p.swat = std.f32.max(0.0, p.swat - dt)
     if p.faint > 0.0 {
@@ -160,8 +204,11 @@ pub fn Person.step(mut p: Person, crowds: [u64; 3], dt: f32, mut rng: std.rand.R
         p.wait -= dt
         if p.wait <= 0.0 {
             p.wait = rng.range_f32(15.0, 45.0)
-            let to = if rng.unit_f32() < 0.9 { crowds[rng.below(CROWDS)] } else { rng.below(PLACES) }
-            if to != p.place { p.plan(to, mut rng) }
+            let to = if rng.unit_f32() < 0.9 { crowds[rng.below(CROWDS)] } else { any_yard(mut rng) }
+            // Nobody walks right across town.
+            let a = place_at(p.place)
+            let b = place_at(to)
+            if to != p.place && (a.0 - b.0).abs() + (a.1 - b.1).abs() < 170.0 { p.plan(to, mut rng) }
         }
         return
     }

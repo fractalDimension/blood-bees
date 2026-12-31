@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Blood bees</title>
-<meta name="claude:search" content="A 3D simulator of a small town and its hive of blood-drinking bees. Bees hunt townspeople, dance directions, make blood honey and evolve round by round with a genetic algorithm. Move the camera, change the speed, watch the fitness graph and the top bee's genes. Also called blood bee simulator, evolution sandbox.">
+<meta name="claude:search" content="A 3D simulator of a town and its four rival hives of blood-drinking bees. Bees hunt townspeople, dance directions, make blood honey and evolve round by round with a genetic algorithm, while stronger hives grow and weak ones die out. Move the camera, change the speed, watch the fitness graph and the top bee's genes. Also called blood bee simulator, evolution sandbox.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>/*STYLE*/</style>
 </head>
@@ -14,17 +14,17 @@
   <h1>Blood bees</h1>
   <p id="round">Round 1</p>
   <div id="clock"><i></i></div>
-  <dl>
-    <div><dt>Blood this round</dt><dd id="blood">0 mL</dd></div>
-    <div><dt>Blood honey</dt><dd id="honey">0 L</dd></div>
-  </dl>
+  <p id="cols"><span>Hive</span><span>Bees</span><span>mL a bee</span><span class="honey">Honey</span></p>
+  <div id="hives"></div>
 </header>
 
 <section id="graph" aria-label="Hive fitness by round">
-  <h2>Hive fitness <b id="fitness">0</b></h2>
+  <h2>Hive fitness</h2>
   <svg role="img" aria-label="Line graph of average fitness for each finished round"></svg>
   <p id="graphnote">The line starts when round 1 ends.</p>
 </section>
+
+<p id="news" role="status" hidden></p>
 
 <section id="watch" hidden>
   <p><b id="watchname"></b><span id="watchstate"></span></p>
@@ -36,9 +36,8 @@
   <label for="speed">Speed <output id="speedout">1×</output></label>
   <input id="speed" type="range" min="0" max="6" step="1" value="0">
   <button id="cam-town">Town</button>
-  <button id="cam-hive">Hive</button>
   <button id="cam-top">Follow top bee</button>
-  <button id="restart">New hive</button>
+  <button id="restart">Start over</button>
 </nav>
 
 <section id="top" aria-label="Top bee">
