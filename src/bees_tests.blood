@@ -1,0 +1,129 @@
+namespace bees
+
+test "every gene touches several traits and every trait answers to several genes" {
+    for g in 0..GENES {
+        let n: u64 = 0
+        for t in 0..TRAITS { if weight(g, t) != 0.0 { n += 1 } }
+        assert n >= 3
+    }
+    for t in 0..TRAITS {
+        let n: u64 = 0
+        for g in 0..GENES { if weight(g, t) != 0.0 { n += 1 } }
+        assert n >= 3
+    }
+}
+
+test "children keep every gene between 0 and 1" {
+    let rng = std.rand.seeded(3)
+    let a = Genome { g: [0.0; 10] }
+    let b = Genome { g: [1.0; 10] }
+    for _ in 0..500 {
+        let c = Genome.breed(a, b, mut rng)
+        for g in 0..GENES { assert c.g[g] >= 0.0 && c.g[g] <= 1.0 }
+    }
+}
+
+test "every bee starts each round at the hive with nothing carried over" {
+    let w = World.new(5, 40, 12)
+    while w.round < 3 { w.step() }
+    assert w.bees.len() == 40 && w.people.len() == 12 && w.history.len() == 2
+    for b in w.bees {
+        assert b.state == .Hive && b.delivered == 0.0 && b.load == 0.0
+        assert b.x * b.x + b.z * b.z < 50.0
+    }
+}
+
+test "blood delivered by the bees adds up to the hive's blood, and honey comes from it" {
+    let w = World.new(9, 80, 20)
+    while w.time < 80.0 { w.step() }
+    let sum: f32 = 0.0
+    for b in w.bees { sum += b.delivered }
+    assert w.blood > 20.0
+    assert (sum - w.blood).abs() < 0.5
+    assert (w.raw + w.honey - w.blood).abs() < 0.5
+}
+
+test "the count of bees on each person matches the bees feeding" {
+    let w = World.new(11, 120, 16)
+    for t in 0..2400 {
+        w.step()
+        if t % 50 != 0 { continue }
+        for k in 0..w.people.len() {
+            let n: u32 = 0
+            for b in w.bees { if b.state == .Feed && b.prey == k { n += 1 } }
+            assert n == w.people[k].bees
+        }
+    }
+}
+
+/// Dances once with the given skill and returns the average error of the direction shown.
+priv fn dance_error(skill: f32) -> f32 {
+    let w = World.new(21, 60, 8)
+    let sum: f32 = 0.0
+    for _ in 0..300 {
+        let b = Bee.hatch(Genome { g: [0.5; 10] })
+        b.traits.dancing = skill
+        b.state = .Home
+        b.load = 2.0
+        b.found = true
+        b.found_x = 40.0
+        b.found_z = 30.0
+        w.home(mut b, 0)
+        assert b.state == .Dance
+        sum += wrap(b.shown - std.f32.atan2(40.0, 30.0)).abs()
+    }
+    sum / 300.0
+}
+
+test "better dancers point closer to the blood" {
+    assert dance_error(0.9) < dance_error(0.5)
+    assert dance_error(0.5) < dance_error(0.1)
+    assert dance_error(1.0) < 0.001
+}
+
+test "a dance sends only bees that are waiting in the hive, along the danced direction" {
+    let w = World.new(33, 50, 8)
+    for i in 0..25 { w.bees[i].state = .Search }
+    let d = w.bees[0]
+    d.state = .Dance
+    d.timer = 0.0
+    d.found = true
+    d.found_x = 0.0
+    d.found_z = 50.0
+    d.shown = 0.3
+    w.dance(mut d, 0)
+    let sent: u64 = 0
+    for i in 1..50 {
+        let b = w.bees[i]
+        if i < 25 { assert !b.lead } else {
+            if b.lead {
+                sent += 1
+                assert (std.f32.atan2(b.tx, b.tz) - 0.3).abs() < 0.001
+                assert b.guide == 0
+            }
+        }
+    }
+    assert sent > 4
+}
+
+test "fitness counts own blood, the hive's average and guided blood" {
+    let w = World.new(2, 10, 4)
+    w.blood = 100.0
+    w.bees[3].delivered = 20.0
+    w.bees[3].guided = 5.0
+    assert (w.fitness(3) - (0.7 * 20.0 + 0.3 * 10.0 + 0.15 * 5.0)).abs() < 0.001
+    assert (w.fitness(4) - 3.0).abs() < 0.001
+    assert w.leader() == 3
+    // Dancing alone earns nothing beyond twice the bee's own blood.
+    w.bees[5].delivered = 1.0
+    w.bees[5].guided = 500.0
+    assert (w.fitness(5) - (0.7 + 3.0 + 0.15 * 2.0)).abs() < 0.001
+}
+
+test "a hive brings home far more blood after a dozen rounds of evolution" {
+    let w = World.new(4, 150, 30)
+    while w.round < 13 { w.step() }
+    let first = w.history[0].mean + w.history[1].mean
+    let last = w.history[10].mean + w.history[11].mean
+    assert last > first * 1.3
+}

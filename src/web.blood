@@ -1,0 +1,151 @@
+/// What the browser calls. A world lives behind an opaque handle, and every reader copies plain
+/// numbers into a buffer the page owns. `web/sim.js` holds the matching layouts.
+namespace bees
+
+@export("bb_new") pub fn bb_new(seed: u32, bees: u32, people: u32) -> u64 {
+    std.hot.box_new<World>(World.new(seed.to_u64(), bees.to_u64(), people.to_u64()))
+}
+
+/// Runs `n` ticks of 1/30 second and returns the round number.
+@export("bb_step") pub fn bb_step(h: u64, n: u32) -> u32 {
+    std.hot.with_box_mut<World, u32>(h, { mut w: World =>
+        for _ in 0..n { w.step() }
+        w.round
+    })
+}
+
+/// 8 numbers a bee: x, y, z, heading, state, load 0 to 1, energy, danced direction.
+@export("bb_bees") pub fn bb_bees(h: u64, mut out: [f32]) {
+    std.hot.with_box<World, ()>(h, { w: World =>
+        let o: u64 = 0
+        for b in w.bees {
+            out[o] = b.x
+            out[o + 1] = b.y
+            out[o + 2] = b.z
+            out[o + 3] = b.heading
+            out[o + 4] = b.state.code()
+            out[o + 5] = b.load / b.capacity()
+            out[o + 6] = b.energy
+            out[o + 7] = b.shown
+            o += 8
+        }
+    })
+}
+
+/// 5 numbers a bee: delivered, guided, trips, dances, fitness.
+@export("bb_scores") pub fn bb_scores(h: u64, mut out: [f32]) {
+    std.hot.with_box<World, ()>(h, { w: World =>
+        for i in 0..w.bees.len() {
+            let b = w.bees[i]
+            out[i * 5] = b.delivered
+            out[i * 5 + 1] = b.guided
+            out[i * 5 + 2] = b.trips.to_f32()
+            out[i * 5 + 3] = b.dances.to_f32()
+            out[i * 5 + 4] = w.fitness(i)
+        }
+    })
+}
+
+/// 10 genes a bee.
+@export("bb_genes") pub fn bb_genes(h: u64, mut out: [f32]) {
+    std.hot.with_box<World, ()>(h, { w: World =>
+        for i in 0..w.bees.len() {
+            for g in 0..GENES { out[i * GENES + g] = w.bees[i].genome.g[g] }
+        }
+    })
+}
+
+/// 7 numbers a person: x, z, heading, walking, faint, blood 0 to 1, swatting.
+@export("bb_people") pub fn bb_people(h: u64, mut out: [f32]) {
+    std.hot.with_box<World, ()>(h, { w: World =>
+        let o: u64 = 0
+        for p in w.people {
+            out[o] = p.x
+            out[o + 1] = p.z
+            out[o + 2] = p.heading
+            out[o + 3] = if p.walking { 1.0 } else { 0.0 }
+            out[o + 4] = if p.faint > 0.0 { 1.0 } else { 0.0 }
+            out[o + 5] = p.blood / BLOOD_FULL
+            out[o + 6] = p.swat
+            o += 7
+        }
+    })
+}
+
+/// Round, seconds in, round length, blood this round, raw blood, honey, leader, 3 crowd yards.
+@export("bb_hive") pub fn bb_hive(h: u64, mut out: [f32]) {
+    std.hot.with_box<World, ()>(h, { w: World =>
+        out[0] = w.round.to_f32()
+        out[1] = w.time
+        out[2] = ROUND_SECONDS
+        out[3] = w.blood
+        out[4] = w.raw
+        out[5] = w.honey
+        out[6] = w.leader().to_f32()
+        for i in 0..CROWDS { out[7 + i] = w.crowds[i].to_f32() }
+    })
+}
+
+/// Finished round `i`: total blood, average per bee, best bee, average fitness, 10 average genes.
+/// Returns how many rounds are finished, and leaves `out` alone if `i` is not one of them.
+@export("bb_round") pub fn bb_round(h: u64, i: u32, mut out: [f32]) -> u32 {
+    std.hot.with_box<World, u32>(h, { w: World =>
+        let k = i.to_u64()
+        if k < w.history.len() {
+            let r = w.history[k]
+            out[0] = r.blood
+            out[1] = r.mean
+            out[2] = r.best
+            out[3] = r.fitness
+            for g in 0..GENES { out[4 + g] = r.genes.g[g] }
+        }
+        w.history.len().to_u32()
+    })
+}
+
+/// Last round's champion: round (0 if none yet), number, blood, guided, trips, fitness, 10 genes.
+@export("bb_champion") pub fn bb_champion(h: u64, mut out: [f32]) {
+    std.hot.with_box<World, ()>(h, { w: World =>
+        out[0] = 0.0
+        if w.champion is .Some(c) {
+            out[0] = c.round.to_f32()
+            out[1] = c.index.to_f32()
+            out[2] = c.delivered
+            out[3] = c.guided
+            out[4] = c.trips.to_f32()
+            out[5] = c.fitness
+            for g in 0..GENES { out[6 + g] = c.genome.g[g] }
+        }
+    })
+}
+
+/// 6 numbers a house: x, z, half width, half depth, wall height, style. Returns the count.
+@export("bb_houses") pub fn bb_houses(h: u64, mut out: [f32]) -> u32 {
+    std.hot.with_box<World, u32>(h, { w: World =>
+        let o: u64 = 0
+        for a in w.town.houses {
+            out[o] = a.x
+            out[o + 1] = a.z
+            out[o + 2] = a.hw
+            out[o + 3] = a.hd
+            out[o + 4] = a.height
+            out[o + 5] = a.style
+            o += 6
+        }
+        w.town.houses.len().to_u32()
+    })
+}
+
+/// The 10 by 9 table of what each gene does to each trait.
+@export("bb_weights") pub fn bb_weights(mut out: [f32]) {
+    for g in 0..GENES {
+        for t in 0..TRAITS { out[g * TRAITS + t] = weight(g, t) }
+    }
+}
+
+/// The 9 traits a genome adds up to.
+@export("bb_express") pub fn bb_express(genes: [f32], mut out: [f32]) {
+    let m = Genome { g: [0.0; 10] }
+    for g in 0..GENES { m.g[g] = genes[g] }
+    for t in 0..TRAITS { out[t] = m.express(t) }
+}

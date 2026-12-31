@@ -1,0 +1,184 @@
+/// The town: a 3 by 3 grid of blocks with the hive in the middle one, and the people in it.
+///
+/// Roads run at plus and minus 27 and 81 metres on both axes. Each outer block has a house in
+/// every corner and an open yard in the middle where people gather.
+namespace bees
+
+pub const PITCH: f32 = 54.0
+pub const PLACES: u64 = 8
+/// Yards where a crowd gathers each round. They move every round.
+pub const CROWDS: u64 = 3
+const CELLS: u64 = 100
+const CELL: f32 = 2.0
+const HALF: f32 = 100.0
+
+/// How much blood a person holds, in millilitres a bee can reach.
+pub const BLOOD_FULL: f32 = 60.0
+const BLOOD_REGROW: f32 = 1.6
+
+@derive(Copy)
+pub struct House { pub x: f32, pub z: f32, pub hw: f32, pub hd: f32, pub height: f32, pub style: f32 }
+
+pub struct Town {
+    pub houses: Vec<House>
+    /// Roof height for each 2 metre square, so bees can look ahead cheaply.
+    pub roofs: Vec<f32>
+}
+
+/// The middle of yard `i`. The list skips the centre block, which is the hive's.
+pub fn place_at(i: u64) -> (f32, f32) {
+    let n: u64 = if i >= 4 { i + 1 } else { i }
+    (((n % 3).to_f32() - 1.0) * PITCH, ((n / 3).to_f32() - 1.0) * PITCH)
+}
+
+pub fn Town.build(mut rng: std.rand.Rng) -> Town {
+    let houses: Vec<House> = []
+    let roofs: Vec<f32> = Vec.filled(CELLS * CELLS, 0.0)
+    for p in 0..PLACES {
+        let c = place_at(p)
+        for q in 0..4 {
+            let sx: f32 = if q % 2 == 0 { -1.0 } else { 1.0 }
+            let sz: f32 = if q / 2 == 0 { -1.0 } else { 1.0 }
+            let h = House {
+                x: c.0 + sx * 14.5
+                z: c.1 + sz * 14.5
+                hw: rng.range_f32(4.0, 5.6)
+                hd: rng.range_f32(4.0, 5.6)
+                height: rng.range_f32(5.0, 9.0)
+                style: rng.unit_f32()
+            }
+            stamp(mut roofs, h)
+            houses.push(h)
+        }
+    }
+    Town { houses: move houses, roofs: move roofs }
+}
+
+priv fn stamp(mut roofs: Vec<f32>, h: House) {
+    for cz in 0..CELLS {
+        for cx in 0..CELLS {
+            let x = (cx.to_f32() + 0.5) * CELL - HALF
+            let z = (cz.to_f32() + 0.5) * CELL - HALF
+            if (x - h.x).abs() < h.hw + 1.5 && (z - h.z).abs() < h.hd + 1.5 {
+                // The pitched roof rises above the walls.
+                roofs[cz * CELLS + cx] = h.height + 3.5
+            }
+        }
+    }
+}
+
+pub fn Town.roof_at(t: Town, x: f32, z: f32) -> f32 {
+    if x.abs() >= HALF - 0.01 || z.abs() >= HALF - 0.01 { return 0.0 }
+    let cx = ((x + HALF) / CELL).to_u64()
+    let cz = ((z + HALF) / CELL).to_u64()
+    t.roofs[cz * CELLS + cx]
+}
+
+@derive(Copy)
+pub struct Person {
+    pub x: f32
+    pub z: f32
+    pub heading: f32
+    pub blood: f32
+    /// Seconds left lying in a faint.
+    pub faint: f32
+    /// Bees feeding on this person now.
+    pub bees: u32
+    pub swat: f32
+    pub walking: bool
+    place: u64
+    ox: f32
+    oz: f32
+    wait: f32
+    leg: u64
+    route: [f32; 10]
+}
+
+pub fn Person.arrive(place: u64, mut rng: std.rand.Rng) -> Person {
+    let c = place_at(place)
+    let a = rng.range_f32(0.0, std.f32.TAU)
+    let r = rng.range_f32(1.5, 6.0)
+    Person {
+        x: c.0 + std.f32.cos(a) * r
+        z: c.1 + std.f32.sin(a) * r
+        heading: a
+        blood: BLOOD_FULL
+        faint: 0.0
+        bees: 0
+        swat: 0.0
+        walking: false
+        place
+        ox: std.f32.cos(a) * r
+        oz: std.f32.sin(a) * r
+        wait: rng.range_f32(5.0, 40.0)
+        leg: 0
+        route: [0.0; 10]
+    }
+}
+
+/// Plans a walk along the roads to another yard: out of this one, along, across, along, and in.
+priv fn Person.plan(mut p: Person, to: u64, mut rng: std.rand.Rng) {
+    let a = place_at(p.place)
+    let b = place_at(to)
+    let half = PITCH * 0.5
+    let side: f32 = if rng.unit_f32() < 0.5 { -1.0 } else { 1.0 }
+    let dz: f32 = if b.1 > a.1 { 1.0 } else { if b.1 < a.1 { -1.0 } else { side } }
+    let dx: f32 = if b.0 > a.0 { 1.0 } else { if b.0 < a.0 { -1.0 } else { side } }
+    let r1 = a.1 + dz * half
+    let r2 = if b.1 == a.1 { r1 } else { b.1 - dz * half }
+    let cx = a.0 + dx * half
+    // Keep to one side of the road, and drift to a new spot in the yard.
+    let lane = rng.range_f32(-3.0, 3.0)
+    let ang = rng.range_f32(0.0, std.f32.TAU)
+    let r = rng.range_f32(1.5, 6.0)
+    p.ox = std.f32.cos(ang) * r
+    p.oz = std.f32.sin(ang) * r
+    p.route = [
+        a.0 + lane, r1 + lane,
+        cx + lane, r1 + lane,
+        cx + lane, r2 + lane,
+        b.0 + lane, r2 + lane,
+        b.0 + p.ox, b.1 + p.oz,
+    ]
+    p.place = to
+    p.leg = 0
+    p.walking = true
+}
+
+pub fn Person.step(mut p: Person, crowds: [u64; 3], dt: f32, mut rng: std.rand.Rng) {
+    p.blood = std.f32.min(BLOOD_FULL, p.blood + BLOOD_REGROW * dt)
+    p.swat = std.f32.max(0.0, p.swat - dt)
+    if p.faint > 0.0 {
+        p.faint -= dt
+        return
+    }
+    if p.blood < 1.5 {
+        p.faint = 14.0
+        return
+    }
+    if !p.walking {
+        p.wait -= dt
+        if p.wait <= 0.0 {
+            p.wait = rng.range_f32(15.0, 45.0)
+            let to = if rng.unit_f32() < 0.9 { crowds[rng.below(CROWDS)] } else { rng.below(PLACES) }
+            if to != p.place { p.plan(to, mut rng) }
+        }
+        return
+    }
+    let dx = p.route[p.leg * 2] - p.x
+    let dz = p.route[p.leg * 2 + 1] - p.z
+    let d = std.f32.sqrt(dx * dx + dz * dz)
+    if d < 0.4 {
+        p.leg += 1
+        if p.leg == 5 {
+            p.walking = false
+            p.leg = 0
+        }
+        return
+    }
+    p.heading = std.f32.atan2(dx, dz)
+    // Being bitten makes people hurry.
+    let pace: f32 = if p.bees > 0 { 2.6 } else { 1.5 }
+    p.x += dx / d * pace * dt
+    p.z += dz / d * pace * dt
+}

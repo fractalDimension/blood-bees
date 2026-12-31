@@ -1,0 +1,16 @@
+{
+  "name": "blood-bees",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:sim": "blood build bees --emit cdylib --target wasm32-unknown-unknown -o web/bees.wasm",
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/cabin": "^5",
+    "@fontsource/londrina-solid": "^5",
+    "esbuild": "^0.25",
+    "three": "^0.180"
+  }
+}

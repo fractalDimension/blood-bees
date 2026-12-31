@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blood bees</title>
+<meta name="claude:search" content="A 3D simulator of a small town and its hive of blood-drinking bees. Bees hunt townspeople, dance directions, make blood honey and evolve round by round with a genetic algorithm. Move the camera, change the speed, watch the fitness graph and the top bee's genes. Also called blood bee simulator, evolution sandbox.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>/*STYLE*/</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="3D view of the town. Drag to turn, scroll to zoom, W A S D to move, click a bee to follow it."></canvas>
+
+<header id="hive">
+  <h1>Blood bees</h1>
+  <p id="round">Round 1</p>
+  <div id="clock"><i></i></div>
+  <dl>
+    <div><dt>Blood this round</dt><dd id="blood">0 mL</dd></div>
+    <div><dt>Blood honey</dt><dd id="honey">0 L</dd></div>
+  </dl>
+</header>
+
+<section id="graph" aria-label="Hive fitness by round">
+  <h2>Hive fitness <b id="fitness">0</b></h2>
+  <svg role="img" aria-label="Line graph of average fitness for each finished round"></svg>
+  <p id="graphnote">The line starts when round 1 ends.</p>
+</section>
+
+<section id="watch" hidden>
+  <p><b id="watchname"></b><span id="watchstate"></span></p>
+  <button id="unfollow">Stop following</button>
+</section>
+
+<nav id="controls">
+  <label for="speed">Speed <output id="speedout">1×</output></label>
+  <input id="speed" type="range" min="0" max="9" step="1" value="3">
+  <button id="cam-town">Town</button>
+  <button id="cam-hive">Hive</button>
+  <button id="cam-top">Follow top bee</button>
+  <button id="restart">New hive</button>
+</nav>
+
+<section id="top" aria-label="Top bee">
+  <div id="who">
+    <canvas id="portrait" aria-label="The top bee, as its genes built it"></canvas>
+    <div>
+      <h2 id="topname">Top bee</h2>
+      <p id="topstats"></p>
+    </div>
+  </div>
+  <div id="genome"></div>
+  <div id="traits"></div>
+  <p id="genehint"></p>
+</section>
+<p id="fail" hidden></p>
+<script type="module">/*SCRIPT*/</script>
+</body>
+</html>

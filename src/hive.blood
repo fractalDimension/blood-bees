@@ -1,0 +1,483 @@
+/// One hive of bees living through rounds: forage, dance, make honey, breed.
+namespace bees
+
+pub const DT: f32 = 0.033333335
+pub const ROUND_SECONDS: f32 = 120.0
+/// The landing slab under the hive, where bees wait and dance.
+pub const DECK_Y: f32 = 7.0
+const NOBODY: u64 = 1_000_000
+
+/// Fitness: mostly the bee's own delivered blood, then the whole hive's average, then credit
+/// for blood brought home by bees that followed its dance. That credit is capped at twice the
+/// bee's own blood, so a lucky dancer cannot win without harvesting.
+pub const OWN_SHARE: f32 = 0.7
+pub const HIVE_SHARE: f32 = 0.3
+pub const DANCE_CREDIT: f32 = 0.15
+
+@derive(Copy, Eq)
+pub enum State { Hive, Search, Approach, Feed, Home, Dance, Stunned }
+
+pub fn State.code(s: State) -> f32 {
+    match s {
+        .Hive => 0.0,
+        .Search => 1.0,
+        .Approach => 2.0,
+        .Feed => 3.0,
+        .Home => 4.0,
+        .Dance => 5.0,
+        .Stunned => 6.0,
+    }
+}
+
+@derive(Copy)
+pub struct Bee {
+    pub genome: Genome
+    pub traits: Traits
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub heading: f32
+    pub state: State
+    pub energy: f32
+    pub load: f32
+    /// Blood brought home this round.
+    pub delivered: f32
+    /// Blood brought home by other bees on trips this bee's dances sent them on.
+    pub guided: f32
+    pub trips: u32
+    pub dances: u32
+    /// Where a dance points, dancer's mistake included.
+    pub shown: f32
+    timer: f32
+    /// Slow drift off course. Good navigators have little.
+    wobble: f32
+    tx: f32
+    tz: f32
+    /// Whether `tx, tz` is somewhere believed to have blood, rather than a guess.
+    lead: bool
+    /// Where this bee last fed.
+    found_x: f32
+    found_z: f32
+    found: bool
+    prey: u64
+    guide: u64
+}
+
+pub fn Bee.hatch(genome: Genome) -> Bee {
+    Bee {
+        genome
+        traits: genome.traits()
+        x: 0.0, y: DECK_Y, z: 0.0, heading: 0.0
+        state: .Hive
+        energy: 1.0
+        load: 0.0
+        delivered: 0.0
+        guided: 0.0
+        trips: 0
+        dances: 0
+        shown: 0.0
+        timer: 0.0
+        wobble: 0.0
+        tx: 0.0, tz: 0.0, lead: false
+        found_x: 0.0, found_z: 0.0, found: false
+        prey: NOBODY
+        guide: NOBODY
+    }
+}
+
+pub fn Bee.speed(b: Bee) -> f32 { 5.0 + 8.0 * b.traits.speed }
+/// Millilitres of blood the bee can carry.
+pub fn Bee.capacity(b: Bee) -> f32 { 1.0 + 8.0 * b.traits.capacity }
+priv fn bee_sight(b: Bee) -> f32 { 4.5 + 12.0 * b.traits.sight }
+/// Seconds of flight on a full stomach. Fast flight burns more.
+priv fn bee_range(b: Bee) -> f32 { (24.0 + 50.0 * b.traits.stamina) / (0.6 + b.traits.speed) }
+
+@derive(Copy)
+pub struct Round {
+    pub blood: f32
+    pub mean: f32
+    pub best: f32
+    pub fitness: f32
+    pub genes: Genome
+}
+
+@derive(Copy)
+pub struct Champion { pub round: u32, pub index: u64, pub genome: Genome, pub delivered: f32, pub guided: f32, pub trips: u32, pub fitness: f32 }
+
+pub struct World {
+    pub bees: Vec<Bee>
+    pub people: Vec<Person>
+    pub town: Town
+    pub crowds: [u64; 3]
+    pub time: f32
+    pub tick: u64
+    pub round: u32
+    /// Blood waiting to be turned into honey.
+    pub raw: f32
+    pub honey: f32
+    pub blood: f32
+    pub history: Vec<Round>
+    pub champion: Option<Champion>
+    rng: std.rand.Rng
+}
+
+pub fn World.new(seed: u64, bees: u64, people: u64) -> World {
+    let rng = std.rand.seeded(seed)
+    let town = Town.build(mut rng)
+    let genomes: Vec<Genome> = []
+    for _ in 0..bees { genomes.push(Genome.wild(mut rng)) }
+    let w = World {
+        bees: []
+        people: []
+        town: move town
+        crowds: [0, 1, 2]
+        time: 0.0
+        tick: 0
+        round: 0
+        raw: 0.0
+        honey: 0.0
+        blood: 0.0
+        history: []
+        champion: .None
+        rng
+    }
+    w.open(genomes, people)
+    w
+}
+
+/// Starts a round: every bee at the hive, and crowds in new yards.
+priv fn World.open(mut w: World, genomes: Vec<Genome>, people: u64) {
+    w.round += 1
+    w.time = 0.0
+    w.blood = 0.0
+    w.raw = 0.0
+    let yards: [u64; 8] = [0, 1, 2, 3, 4, 5, 6, 7]
+    for i in 0..CROWDS {
+        let j = i + w.rng.below(PLACES - i)
+        let t = yards[i]
+        yards[i] = yards[j]
+        yards[j] = t
+        w.crowds[i] = yards[i]
+    }
+    w.people.clear()
+    for i in 0..people {
+        let place = if i % 8 != 7 { w.crowds[i % 3] } else { w.rng.below(PLACES) }
+        w.people.push(Person.arrive(place, mut w.rng))
+    }
+    w.bees.clear()
+    let n = genomes.len()
+    for i in 0..n {
+        let b = Bee.hatch(genomes[i])
+        settle(mut b, i, n)
+        // Some leave to scout at once. The rest wait on the deck for a dance.
+        b.timer = if w.rng.unit_f32() < 0.2 { w.rng.range_f32(0.5, 4.0) } else { w.rng.range_f32(12.0, 35.0) }
+        w.bees.push(b)
+    }
+}
+
+/// Puts a bee in its own waiting spot on the deck, in rings around the dance floor.
+priv fn settle(mut b: Bee, i: u64, n: u64) {
+    let k = i.to_f32()
+    let r = 2.6 + 4.2 * std.f32.sqrt((k + 0.5) / n.to_f32())
+    b.x = std.f32.cos(k * 2.3999631) * r
+    b.z = std.f32.sin(k * 2.3999631) * r
+    b.y = DECK_Y
+    b.heading = std.f32.atan2(-b.x, -b.z)
+}
+
+pub fn World.fitness(w: World, i: u64) -> f32 {
+    let b = w.bees[i]
+    OWN_SHARE * b.delivered + HIVE_SHARE * (w.blood / w.bees.len().to_f32()) + DANCE_CREDIT * std.f32.min(b.guided, 2.0 * b.delivered)
+}
+
+/// The bee with the highest fitness right now.
+pub fn World.leader(w: World) -> u64 {
+    let best: u64 = 0
+    for i in 1..w.bees.len() {
+        if w.fitness(i) > w.fitness(best) { best = i }
+    }
+    best
+}
+
+pub fn World.step(mut w: World) {
+    w.time += DT
+    w.tick += 1
+    for i in 0..w.people.len() {
+        let p = w.people[i]
+        p.step(w.crowds, DT, mut w.rng)
+        w.people[i] = p
+    }
+    for i in 0..w.bees.len() {
+        let b = w.bees[i]
+        w.live(mut b, i)
+        w.bees[i] = b
+    }
+    // Workers turn blood into honey a little at a time.
+    let made = w.raw * 0.08 * DT
+    w.raw -= made
+    w.honey += made
+    if w.time >= ROUND_SECONDS { w.close() }
+}
+
+/// Ends a round: records it, then breeds the next generation from the fittest.
+priv fn World.close(mut w: World) {
+    let n = w.bees.len()
+    let nf = n.to_f32()
+    let top = w.leader()
+    let genes = Genome { g: [0.0; 10] }
+    let fit: Vec<f32> = []
+    let total: f32 = 0.0
+    let best: f32 = 0.0
+    for i in 0..n {
+        let b = w.bees[i]
+        let f = w.fitness(i)
+        fit.push(f)
+        total += f
+        best = std.f32.max(best, b.delivered)
+        for g in 0..GENES { genes.g[g] += b.genome.g[g] / nf }
+    }
+    w.history.push(Round { blood: w.blood, mean: w.blood / nf, best, fitness: total / nf, genes })
+    let c = w.bees[top]
+    w.champion = .Some(Champion {
+        round: w.round, index: top, genome: c.genome, delivered: c.delivered
+        guided: c.guided, trips: c.trips, fitness: fit[top]
+    })
+    w.honey += w.raw
+    // The best 2% carry over unchanged. Everyone else is bred from tournament winners.
+    let order: Vec<u64> = []
+    for i in 0..n { order.push(i) }
+    order.sort_by { a, b => if fit[a] > fit[b] { Ordering.Less } else { if fit[a] < fit[b] { Ordering.Greater } else { Ordering.Equal } } }
+    let next: Vec<Genome> = []
+    let elite = n / 50
+    for i in 0..elite { next.push(w.bees[order[i]].genome) }
+    while next.len() < n {
+        let a = pick(fit, mut w.rng)
+        let b = pick(fit, mut w.rng)
+        next.push(Genome.breed(w.bees[a].genome, w.bees[b].genome, mut w.rng))
+    }
+    let people = w.people.len()
+    w.open(next, people)
+}
+
+/// The fittest of four bees drawn at random.
+priv fn pick(fit: Vec<f32>, mut rng: std.rand.Rng) -> u64 {
+    let best = rng.below(fit.len())
+    for _ in 0..3 {
+        let i = rng.below(fit.len())
+        if fit[i] > fit[best] { best = i }
+    }
+    best
+}
+
+priv fn World.live(mut w: World, mut b: Bee, i: u64) {
+    match b.state {
+        .Hive => w.wait(mut b)
+        .Search => w.search(mut b, i)
+        .Approach => w.approach(mut b)
+        .Feed => w.feed(mut b)
+        .Home => w.home(mut b, i)
+        .Dance => w.dance(mut b, i)
+        .Stunned => {
+            b.y = std.f32.max(0.2, b.y - 6.0 * DT)
+            b.timer -= DT
+            if b.timer <= 0.0 { b.state = if b.load > 0.5 { State.Home } else { State.Search } }
+        }
+    }
+}
+
+priv fn World.wait(mut w: World, mut b: Bee) {
+    b.energy = std.f32.min(1.0, b.energy + 0.35 * DT)
+    b.timer -= DT
+    if b.timer > 0.0 || b.energy < 0.95 { return }
+    if b.found {
+        // Go back to where the blood was, as well as memory allows.
+        let miss = (1.0 - b.traits.navigation) * 13.0
+        b.tx = b.found_x + w.rng.normal_f32() * miss
+        b.tz = b.found_z + w.rng.normal_f32() * miss
+        b.lead = true
+    } else {
+        if !b.lead { w.wander(mut b) }
+    }
+    b.found = false
+    b.timer = 0.0
+    b.state = .Search
+}
+
+/// Picks somewhere in town to look, with no reason to think anyone is there.
+priv fn World.wander(mut w: World, mut b: Bee) {
+    b.tx = w.rng.range_f32(-78.0, 78.0)
+    b.tz = w.rng.range_f32(-78.0, 78.0)
+    b.lead = false
+    b.guide = NOBODY
+}
+
+/// Flies toward a point. `slow` is 1 at full speed.
+priv fn World.fly(mut w: World, mut b: Bee, tx: f32, ty: f32, tz: f32, slow: f32) {
+    let t = b.traits
+    // Drift wanders slowly, so poor navigators weave across town.
+    let sd = (1.0 - t.navigation) * 1.4
+    b.wobble += -b.wobble * 0.9 * DT + w.rng.normal_f32() * sd * 0.245
+    let dx = tx - b.x
+    let dz = tz - b.z
+    let near = dx * dx + dz * dz < 144.0
+    let want = std.f32.atan2(dx, dz) + if near { b.wobble * 0.25 } else { b.wobble }
+    let turn = (3.0 + 8.0 * t.agility) * DT
+    b.heading = wrap(b.heading + std.f32.clamp(wrap(want - b.heading), -turn, turn))
+    let tired: f32 = if b.energy <= 0.0 { 0.35 } else { 1.0 }
+    let v = b.speed() * slow * tired * (1.0 - 0.25 * b.load / b.capacity())
+    b.x = std.f32.clamp(b.x + std.f32.sin(b.heading) * v * DT, -98.0, 98.0)
+    b.z = std.f32.clamp(b.z + std.f32.cos(b.heading) * v * DT, -98.0, 98.0)
+    // Rise over any roof just ahead.
+    let ahead = std.f32.max(w.town.roof_at(b.x + std.f32.sin(b.heading) * 6.0, b.z + std.f32.cos(b.heading) * 6.0), w.town.roof_at(b.x, b.z))
+    let y = std.f32.max(ty, if ahead > 0.0 { ahead + 1.0 } else { 0.0 })
+    b.y += std.f32.clamp(y - b.y, -7.0 * DT, 11.0 * DT)
+    b.energy = std.f32.max(0.0, b.energy - DT / bee_range(b))
+}
+
+/// Whether the bee has only just enough strength left to get home.
+priv fn spent(b: Bee) -> bool {
+    let d = std.f32.sqrt(b.x * b.x + b.z * b.z)
+    b.energy * bee_range(b) < d / b.speed() * 1.35 + 2.0
+}
+
+priv fn World.search(mut w: World, mut b: Bee, i: u64) {
+    w.fly(mut b, b.tx, 4.0 + (i % 5).to_f32() * 0.7, b.tz, 1.0)
+    if spent(b) {
+        b.state = .Home
+        return
+    }
+    let dx = b.tx - b.x
+    let dz = b.tz - b.z
+    if dx * dx + dz * dz < 16.0 {
+        if b.lead && b.timer < 7.0 {
+            // Expected blood here: circle the spot for a while before giving up on it.
+            b.timer += 1.4
+            b.tx += w.rng.normal_f32() * 9.0
+            b.tz += w.rng.normal_f32() * 9.0
+        } else {
+            w.wander(mut b)
+        }
+    }
+    if (w.tick + i) % 6 != 0 { return }
+    let r = bee_sight(b)
+    let best = r * r
+    for k in 0..w.people.len() {
+        let p = w.people[k]
+        if p.faint > 0.0 || p.blood < 6.0 || p.bees >= 5 { continue }
+        let px = p.x - b.x
+        let pz = p.z - b.z
+        let d = px * px + pz * pz
+        if d < best {
+            best = d
+            b.prey = k
+            b.state = .Approach
+        }
+    }
+}
+
+priv fn World.approach(mut w: World, mut b: Bee) {
+    let p = w.people[b.prey]
+    let dx = p.x - b.x
+    let dz = p.z - b.z
+    let d = std.f32.sqrt(dx * dx + dz * dz)
+    if p.faint > 0.0 || p.bees >= 6 || spent(b) || d > 30.0 {
+        b.state = if b.load > 0.5 || spent(b) { State.Home } else { State.Search }
+        return
+    }
+    w.fly(mut b, p.x, 1.4, p.z, std.f32.clamp(d / 5.0, 0.3, 1.0))
+    if d < 0.7 && b.y < 2.2 {
+        b.state = .Feed
+        b.timer = 0.0
+        w.people[b.prey].bees += 1
+    }
+}
+
+priv fn World.feed(mut w: World, mut b: Bee) {
+    let p = w.people[b.prey]
+    // Cling on while the person walks.
+    let a = b.heading
+    b.x = p.x - std.f32.sin(a) * 0.45
+    b.z = p.z - std.f32.cos(a) * 0.45
+    let sip = std.f32.min((0.4 + 2.2 * b.traits.harvest) * DT, std.f32.min(p.blood, b.capacity() - b.load))
+    b.load += sip
+    p.blood -= sip
+    let swatted = false
+    if p.faint <= 0.0 && w.rng.unit_f32() < (0.02 + 0.22 * (1.0 - b.traits.evasion)) * DT {
+        p.swat = 0.6
+        swatted = w.rng.unit_f32() > b.traits.agility * 0.7
+    }
+    let done = b.load >= b.capacity() - 0.01 || p.blood <= 0.5
+    if swatted || done {
+        p.bees -= 1
+        b.found = true
+        b.found_x = p.x
+        b.found_z = p.z
+    }
+    w.people[b.prey] = p
+    if swatted {
+        b.load *= 0.4
+        b.timer = 4.0
+        b.state = .Stunned
+    } else {
+        if done { b.state = if b.load > b.capacity() * 0.4 { State.Home } else { State.Search } }
+    }
+}
+
+pub fn World.home(mut w: World, mut b: Bee, i: u64) {
+    w.fly(mut b, 0.0, DECK_Y + 1.0, 0.0, 1.0)
+    if b.x * b.x + b.z * b.z > 25.0 { return }
+    b.trips += 1
+    b.delivered += b.load
+    w.blood += b.load
+    w.raw += b.load
+    if b.guide != NOBODY && b.guide != i { w.bees[b.guide].guided += b.load }
+    b.guide = NOBODY
+    b.lead = false
+    let fed = b.load > 0.3
+    b.load = 0.0
+    if fed && b.found {
+        let a = i.to_f32() * 2.4
+        b.state = .Dance
+        b.timer = 2.5
+        b.dances += 1
+        let r = 0.7 + (i % 5).to_f32() * 0.4
+        b.x = std.f32.cos(a) * r
+        b.z = std.f32.sin(a) * r
+        b.y = DECK_Y
+        // The dance points at the blood. How true it points is the dancer's skill.
+        let err = (1.0 - b.traits.dancing) * 0.95
+        b.shown = wrap(std.f32.atan2(b.found_x, b.found_z) + w.rng.normal_f32() * err)
+        b.heading = b.shown
+    } else {
+        b.found = false
+        w.rest(mut b, i, w.rng.range_f32(4.0, 10.0))
+    }
+}
+
+priv fn World.rest(mut w: World, mut b: Bee, i: u64, seconds: f32) {
+    settle(mut b, i, w.bees.len())
+    b.state = .Hive
+    b.timer = seconds
+}
+
+pub fn World.dance(mut w: World, mut b: Bee, i: u64) {
+    b.energy = std.f32.min(1.0, b.energy + 0.35 * DT)
+    b.timer -= DT
+    if b.timer > 0.0 { return }
+    // Bees on the deck right now, with no plan of their own, fly where the dance pointed.
+    let d = std.f32.sqrt(b.found_x * b.found_x + b.found_z * b.found_z)
+    for k in 0..w.bees.len() {
+        let o = w.bees[k]
+        if o.state != .Hive || o.found || o.lead || k == i { continue }
+        if w.rng.unit_f32() > 0.75 { continue }
+        o.lead = true
+        o.guide = i
+        o.tx = std.f32.clamp(std.f32.sin(b.shown) * d, -95.0, 95.0)
+        o.tz = std.f32.clamp(std.f32.cos(b.shown) * d, -95.0, 95.0)
+        o.timer = w.rng.range_f32(0.1, 1.2)
+        w.bees[k] = o
+    }
+    w.rest(mut b, i, 0.3)
+}
+
+pub fn wrap(a: f32) -> f32 { std.f32.rem_euclid(a + std.f32.PI, std.f32.TAU) - std.f32.PI }

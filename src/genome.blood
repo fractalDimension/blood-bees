@@ -1,0 +1,90 @@
+/// Genes, the traits they add up to, and breeding.
+namespace bees
+
+pub const GENES: u64 = 10
+pub const TRAITS: u64 = 9
+
+/// Every trait starts here, before any gene adds or takes away.
+const TRAIT_FLOOR: f32 = 0.12
+
+/// What each gene does to each trait. Rows are genes, columns are traits:
+/// speed, agility, navigation, sight, dancing, capacity, harvest, evasion, stamina.
+/// Every gene touches several traits, and every trait answers to several genes.
+const WEIGHTS: [[f32; 9]; 10] = [
+    [0.75, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, -0.15, -0.35],
+    [0.35, 0.15, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, -0.2],
+    [-0.12, -0.2, 0.0, 0.0, 0.0, 0.8, 0.0, 0.0, 0.15],
+    [0.0, -0.2, 0.0, 0.0, 0.0, 0.0, 0.8, -0.2, 0.0],
+    [-0.05, 0.0, 0.7, 0.15, 0.2, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.25, 0.75, 0.0, 0.0, 0.1, -0.1, 0.0],
+    [0.0, 0.0, 0.15, 0.0, 0.6, 0.0, 0.0, -0.2, 0.0],
+    [0.0, 0.0, 0.0, -0.1, 0.2, 0.0, 0.0, 0.5, -0.15],
+    [-0.25, 0.0, 0.0, -0.1, 0.0, 0.0, 0.1, 0.25, 0.5],
+    [-0.1, 0.65, 0.0, 0.0, 0.2, 0.2, 0.0, 0.1, 0.0],
+]
+
+/// How strongly gene `g` pushes trait `t`.
+pub fn weight(g: u64, t: u64) -> f32 { WEIGHTS[g][t] }
+
+@derive(Copy)
+pub struct Genome { pub g: [f32; 10] }
+
+/// What a bee can do. Every value runs from 0 (hopeless) to 1 (superb).
+@derive(Copy)
+pub struct Traits {
+    pub speed: f32
+    pub agility: f32
+    pub navigation: f32
+    pub sight: f32
+    pub dancing: f32
+    pub capacity: f32
+    pub harvest: f32
+    pub evasion: f32
+    pub stamina: f32
+}
+
+/// One trait of a genome: the weighted sum of its genes, held between 0.02 and 1.
+pub fn Genome.express(m: Genome, t: u64) -> f32 {
+    let sum: f32 = TRAIT_FLOOR
+    for g in 0..GENES { sum += WEIGHTS[g][t] * m.g[g] }
+    std.f32.clamp(sum, 0.02, 1.0)
+}
+
+pub fn Genome.traits(m: Genome) -> Traits {
+    Traits {
+        speed: m.express(0)
+        agility: m.express(1)
+        navigation: m.express(2)
+        sight: m.express(3)
+        dancing: m.express(4)
+        capacity: m.express(5)
+        harvest: m.express(6)
+        evasion: m.express(7)
+        stamina: m.express(8)
+    }
+}
+
+/// A founder: an unremarkable wild bee, with every gene somewhat below the middle.
+pub fn Genome.wild(mut rng: std.rand.Rng) -> Genome {
+    let m = Genome { g: [0.0; 10] }
+    for i in 0..GENES { m.g[i] = std.f32.clamp(0.3 + rng.normal_f32() * 0.13, 0.0, 1.0) }
+    m
+}
+
+/// A child takes each gene from one parent or a blend of both, then may mutate.
+pub fn Genome.breed(a: Genome, b: Genome, mut rng: std.rand.Rng) -> Genome {
+    let m = a
+    for i in 0..GENES {
+        let roll = rng.unit_f32()
+        if roll < 0.4 { m.g[i] = b.g[i] } else {
+            if roll < 0.6 { m.g[i] = (a.g[i] + b.g[i]) * 0.5 }
+        }
+        if rng.unit_f32() < MUTATION_CHANCE {
+            m.g[i] = std.f32.clamp(m.g[i] + rng.normal_f32() * MUTATION_SIZE, 0.0, 1.0)
+        }
+    }
+    m
+}
+
+const MUTATION_CHANCE: f32 = 0.2
+const MUTATION_SIZE: f32 = 0.09
