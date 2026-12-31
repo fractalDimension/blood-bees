@@ -8,7 +8,7 @@ A small 3D town where the bees want blood instead of nectar. They hunt the towns
 
 - Drag to turn, right-drag or WASD to move, Q and E for down and up, scroll to zoom.
 - Click any bee to follow it. The buttons jump to the town, the hive or the current top bee.
-- Set the speed from paused to 64×. At 64× a round takes about 2 seconds.
+- Pause with the button or the space bar, and set the speed from 1× to 64×. At 64× a round takes about 2 seconds.
 - Read the hive's fitness per round at the top right, and the top bee and its genes along the bottom. **Minimize** shrinks the bottom panel to a slim bar.
 
 ## How it works
@@ -39,7 +39,7 @@ Each round lasts 120 seconds. All 300 bees start at the hive. Some scout, and th
     + 0.15 × blood other bees brought home on trips its dances sent them on,
              counted up to twice its own
 
-The hive average is the same for every bee in a round, so it moves the graph but cannot favour one bee over another. The last term is how a bee gets ahead by helping the hive.
+The hive average is the same for every bee in a round, so it moves the graph but cannot favour one bee over another, or hold a better bee back. The last term is how a bee gets ahead by helping the hive.
 
 **Breeding.** The best 2% carry over unchanged. Every other bee has two parents, each the fittest of four drawn at random. Genes are mixed one by one and sometimes mutate.
 

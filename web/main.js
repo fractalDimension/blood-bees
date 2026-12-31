@@ -5,7 +5,7 @@ import { Fleet } from './fleet.js'
 import { Town, People, DECK_Y } from './town.js'
 import { hiveCard, Graph, TopBee } from './panels.js'
 
-const BEES = 300, PEOPLE = 60, SPEEDS = [0, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64]
+const BEES = 300, PEOPLE = 60, SPEEDS = [1, 2, 4, 8, 16, 32, 64]
 const $ = (id) => document.getElementById(id)
 
 function start() {
@@ -72,7 +72,9 @@ function start() {
   const target = () => (follow === 'top' ? live.leader : follow)
   const where = new Float32Array(BEES * 3), at = new THREE.Vector3(), last = new THREE.Vector3(), v = new THREE.Vector3()
   const keys = new Set()
-  addEventListener('keydown', (e) => { if (!e.target.matches('input,button') && !e.ctrlKey && !e.metaKey) keys.add(e.key.toLowerCase()) })
+  addEventListener('keydown', (e) => { if (!e.target.matches('input,button') && !e.ctrlKey && !e.metaKey) {
+    if (e.key === ' ') { e.preventDefault(); if (!e.repeat) pause(!paused) } else keys.add(e.key.toLowerCase())
+  } })
   addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()))
   addEventListener('blur', () => keys.clear())
   const down = (...k) => k.some((x) => keys.has(x))
@@ -137,8 +139,10 @@ function start() {
     if (follow != null) setFollow(null)
     hatch(); refresh()
   }
-  let speed = 1
-  const setSpeed = () => { speed = SPEEDS[+$('speed').value]; $('speedout').textContent = speed ? speed + '×' : 'Paused'; $('speed').setAttribute('aria-valuetext', $('speedout').textContent) }
+  let speed = 1, paused = false
+  const pause = (on) => { paused = on; $('pause').textContent = on ? 'Play' : 'Pause'; $('pause').setAttribute('aria-pressed', on) }
+  $('pause').onclick = () => pause(!paused)
+  const setSpeed = () => { speed = SPEEDS[+$('speed').value]; $('speedout').textContent = speed + '×'; $('speed').setAttribute('aria-valuetext', $('speedout').textContent) }
   $('speed').oninput = setSpeed
   setSpeed()
 
@@ -249,8 +253,7 @@ function start() {
     requestAnimationFrame(frame)
     const dt = Math.min(0.1, (t - clock) / 1000)
     clock = t
-    advance(dt)
-    if (speed) wing += dt
+    if (!paused) { advance(dt); wing += dt }
     draw(wing)
     moveCamera(dt)
     if (t > nextPanel) { nextPanel = t + 200; refresh(); town.update(live) }

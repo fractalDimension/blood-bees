@@ -61,7 +61,8 @@ body.folded #controls { bottom: 76px; }
 
 #controls { left: 12px; right: 12px; bottom: 230px; margin: auto; width: fit-content; max-width: calc(100vw - 24px); display: flex; gap: 8px; align-items: center; padding: 8px 10px 8px 14px; }
 #controls label { white-space: nowrap; font-weight: 600; }
-output { display: inline-block; min-width: 54px; color: var(--honey); font-variant-numeric: tabular-nums; }
+#pause { min-width: 76px; }
+output { display: inline-block; min-width: 32px; color: var(--honey); font-variant-numeric: tabular-nums; }
 #speed { width: 190px; height: 36px; accent-color: var(--honey); cursor: pointer; }
 #fail { position: fixed; inset: 40% 20px auto; margin: auto; max-width: 460px; padding: 18px; border-radius: 10px; background: #2a0c14; }
 
@@ -70,8 +71,8 @@ output { display: inline-block; min-width: 54px; color: var(--honey); font-varia
   #traits { display: none; }
   #topstats { font-size: 13px; }
   /* Leaves room for the Minimize button. */
-  #controls { margin: 0; }
-  #speed { width: 150px; }
+  #controls { margin: 0; max-width: calc(100vw - 124px); }
+  #speed { flex: 0 1 150px; }
   #genome button { font-size: 13px; }
 }
 @media (max-width: 760px) {
